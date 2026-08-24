@@ -6,7 +6,12 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "fastmcp>=2.0.0,<3.0.0",
-    "huckleberry-api>=0.1.0",
+    # Pinned to the 0.1.x line on purpose. huckleberry-api 0.2.0+ is a rewrite:
+    # the client is async, its constructor requires an aiohttp.ClientSession, and
+    # methods were renamed (get_children -> get_user/get_child,
+    # get_*_intervals -> list_*_intervals, start_feeding -> start_nursing).
+    # Lifting this cap requires porting the tools/ modules to the async API.
+    "huckleberry-api>=0.1.18,<0.2.0",
     "python-dotenv>=1.0.0",
 ]
 

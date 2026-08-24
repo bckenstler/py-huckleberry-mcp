@@ -2,6 +2,10 @@
 
 import sys
 import asyncio
+import traceback
+from pathlib import Path
+
+from dotenv import find_dotenv, load_dotenv
 from fastmcp import FastMCP
 
 from huckleberry_mcp.tools.children import register_children_tools
@@ -10,6 +14,28 @@ from huckleberry_mcp.tools.feeding import register_feeding_tools
 from huckleberry_mcp.tools.diaper import register_diaper_tools
 from huckleberry_mcp.tools.growth import register_growth_tools
 
+
+def _load_env() -> None:
+    """Load credentials from a .env file, if one exists.
+
+    Variables already present in the environment always win, so an MCP client's
+    `env` block takes precedence over .env.
+    """
+    # Source checkout: .env at the project root, next to pyproject.toml.
+    # MCP clients launch the server with an arbitrary working directory, so
+    # resolve this relative to the package rather than to the cwd.
+    project_env = Path(__file__).resolve().parents[2] / ".env"
+    if project_env.is_file():
+        load_dotenv(project_env, override=False)
+        return
+
+    # Installed as a package: fall back to searching upward from the cwd.
+    found = find_dotenv(usecwd=True)
+    if found:
+        load_dotenv(found, override=False)
+
+
+_load_env()
 
 # Create FastMCP server instance
 mcp = FastMCP("huckleberry-mcp")
@@ -32,8 +58,8 @@ async def main():
         # Authentication will happen lazily when tools are called
         await mcp.run_async()
 
-    except Exception as e:
-        print(f"Server error: {e}", file=sys.stderr)
+    except Exception:
+        traceback.print_exc()
         sys.exit(1)
 
 

@@ -45,10 +45,10 @@ This server uses the [FastMCP](https://github.com/jlowin/fastmcp) framework for 
 - Built-in error handling and protocol compliance
 - Support for multiple transport types (STDIO, HTTP)
 
-The server implements 22 tools across 5 categories:
+The server implements 23 tools across 5 categories:
 - Child Management (2 tools)
 - Sleep Tracking (7 tools)
-- Feeding Tracking (8 tools)
+- Feeding Tracking (9 tools)
 - Diaper Tracking (2 tools)
 - Growth Tracking (3 tools)
 
@@ -91,6 +91,42 @@ Add the server to your Claude Desktop configuration file with your credentials:
 - Replace `/absolute/path/to/huckleberry-mcp` with the actual absolute path to this project
 - On macOS, if using Anaconda, specify the full path to `uv`: `/Users/your-username/anaconda3/bin/uv`
 - Ensure `uv` is in your PATH or use the full path to the `uv` executable
+
+### Claude Code Configuration
+
+```bash
+claude mcp add huckleberry -- uv --directory /absolute/path/to/huckleberry-mcp run huckleberry-mcp
+```
+
+Credentials come from the `.env` file described below.
+
+### Using a `.env` File
+
+Instead of putting credentials in your client config, copy the example file and
+fill it in:
+
+```bash
+cp .env.example .env
+```
+
+```
+HUCKLEBERRY_EMAIL=your-email@example.com
+HUCKLEBERRY_PASSWORD=your-password
+HUCKLEBERRY_TIMEZONE=America/New_York
+```
+
+The server reads `.env` from the project root at startup, regardless of the
+working directory the MCP client launches it from. Real environment variables
+take precedence, so an `env` block in your client config overrides `.env`.
+
+`.env` is excluded by `.gitignore`.
+
+### Verifying the Setup
+
+```bash
+uv sync --extra dev
+./verify_installation.sh
+```
 
 ## Available Tools
 
