@@ -1,5 +1,6 @@
 """Authentication handler for Huckleberry API."""
 
+import asyncio
 import os
 import sys
 from typing import Optional
@@ -38,7 +39,7 @@ class HuckleberryAuth:
             self.load_credentials()
 
         try:
-            self.api = HuckleberryAPI(
+            api = HuckleberryAPI(
                 email=self.email,
                 password=self.password,
                 timezone=self.timezone
@@ -46,14 +47,18 @@ class HuckleberryAuth:
 
             # Test authentication by attempting to get children
             # This will raise an exception if auth fails
-            self.api.get_children()
-
-            print(f"Successfully authenticated with Huckleberry API", file=sys.stderr)
+            api.get_children()
 
         except Exception as e:
             raise HuckleberryAuthError(
                 f"Failed to authenticate with Huckleberry API: {str(e)}"
-            )
+            ) from e
+
+        # Only cache the client once it has proven it can talk to the API.
+        # Assigning before the check would leave a broken client cached, and
+        # get_authenticated_api() would then skip re-authentication forever.
+        self.api = api
+        print("Successfully authenticated with Huckleberry API", file=sys.stderr)
 
     def get_api(self) -> HuckleberryAPI:
         """Get the authenticated API instance."""
@@ -66,10 +71,17 @@ class HuckleberryAuth:
 
 # Global auth instance
 _auth = HuckleberryAuth()
+_auth_lock = asyncio.Lock()
 
 
 async def get_authenticated_api() -> HuckleberryAPI:
     """Get an authenticated Huckleberry API instance."""
-    if not _auth.api:
-        await _auth.authenticate()
+    if _auth.api:
+        return _auth.api
+
+    # Serialize the first authentication so concurrent tool calls don't each
+    # open their own session.
+    async with _auth_lock:
+        if not _auth.api:
+            await _auth.authenticate()
     return _auth.get_api()
