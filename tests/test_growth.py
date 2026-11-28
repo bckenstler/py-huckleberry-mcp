@@ -1,188 +1,143 @@
-"""Tests for growth tracking tools."""
+"""Tests for growth, temperature and medicine tools (real huckleberry-api, in-memory Firestore)."""
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
-from zoneinfo import ZoneInfo
-from huckleberry_mcp.tools import growth
+
+from huckleberry_mcp.tools import growth, health
+from tests.conftest import CHILD
+
+START = "2026-01-10T13:00:00"
+JAN10 = 1768068000.0  # START as a Unix timestamp
 
 
-@pytest.fixture
-def mock_api():
-    """Create a mock API instance."""
-    api = AsyncMock()
-    api.get_children = MagicMock(return_value=[{"uid": "child1", "name": "Alice"}])
-    api.log_growth = MagicMock()  # Synchronous, not async
-    api.get_growth_data = MagicMock(return_value={
-        "weight_units": "kg",
-        "height_units": "cm",
-        "head_units": "hcm"
-    })  # Synchronous, not async
-    api.get_health_entries = MagicMock(return_value=[])  # Synchronous, not async
-    api._timezone = ZoneInfo("America/New_York")  # EST/EDT timezone
-    api._get_timezone_offset_minutes = MagicMock(return_value=-300.0)  # EST offset
-
-    # Mock Firestore client for log_growth with timestamp
-    mock_firestore = MagicMock()
-    mock_collection = MagicMock()
-    mock_document = MagicMock()
-    mock_data_collection = MagicMock()
-    mock_data_doc = MagicMock()
-
-    # Setup chain: client.collection("health").document(child_uid)
-    mock_firestore.collection.return_value = mock_collection
-    mock_collection.document.return_value = mock_document
-
-    # Setup chain: health_ref.collection("data").document(interval_id)
-    mock_document.collection.return_value = mock_data_collection
-    mock_data_collection.document.return_value = mock_data_doc
-
-    api._get_firestore_client = MagicMock(return_value=mock_firestore)
-
-    return api
+def _health_rows(db):
+    return sorted(db.subcollection(f"health/{CHILD}/data"), key=lambda i: i["start"])
 
 
-@pytest.mark.asyncio
-async def test_log_growth_weight_only(mock_api):
-    """Test logging weight measurement only."""
-    with patch("huckleberry_mcp.tools.growth.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        result = await growth.log_growth("child1", weight=10.5)
-
-        assert result["success"] is True
-        assert result["weight"] == 10.5
-        assert "weight: 10.5lbs" in result["message"]
+async def test_log_growth_metric(api, db):
+    result = await growth.log_growth(CHILD, weight=5.2, height=55, head=37.5, units="metric", timestamp=START)
+    assert "weight: 5.2kg" in result["message"]
+    [row] = _health_rows(db)
+    assert row["mode"] == "growth"
+    assert row["weight"] == 5.2 and row["weightUnits"] == "kg"
+    assert row["height"] == 55.0 and row["heightUnits"] == "cm"
+    assert row["head"] == 37.5 and row["headUnits"] == "hcm"
 
 
-@pytest.mark.asyncio
-async def test_log_growth_all_measurements(mock_api):
-    """Test logging all growth measurements."""
-    with patch("huckleberry_mcp.tools.growth.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
+async def test_log_growth_imperial_stores_app_format(api, db):
+    """The app stores imperial weight in decimal pounds and height in decimal FEET."""
+    await growth.log_growth(CHILD, weight=11.5, height=24, head=16, timestamp=START)
+    [row] = _health_rows(db)
+    assert row["weight"] == 11.5 and row["weightUnits"] == "lbs.oz"
+    assert row["height"] == 2.0 and row["heightUnits"] == "ft.in"
+    assert row["head"] == 16.0 and row["headUnits"] == "hin"
 
-        result = await growth.log_growth(
-            "child1",
-            weight=10.5,
-            height=24.0,
-            head=16.5,
-            units="imperial"
-        )
-
-        assert result["success"] is True
-        assert result["weight"] == 10.5
-        assert result["height"] == 24.0
-        assert result["head"] == 16.5
+    latest = await growth.get_latest_growth(CHILD)
+    assert latest["weight"] == 11.5 and latest["weight_units"] == "lb"
+    assert latest["weight_display"] == "11 lb 8 oz"
+    assert latest["height"] == 24.0 and latest["height_units"] == "in"
+    assert latest["head"] == 16.0 and latest["head_units"] == "in"
+    assert latest["timestamp"] == "2026-01-10T13:00:00-05:00"
 
 
-@pytest.mark.asyncio
-async def test_log_growth_metric_units(mock_api):
-    """Test logging growth with metric units."""
-    with patch("huckleberry_mcp.tools.growth.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        result = await growth.log_growth("child1", weight=5.0, units="metric")
-
-        assert result["success"] is True
-        assert "5.0kg" in result["message"]
-
-
-@pytest.mark.asyncio
-async def test_log_growth_no_measurements(mock_api):
-    """Test logging growth with no measurements."""
-    with patch("huckleberry_mcp.tools.growth.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        with pytest.raises(ValueError, match="At least one measurement"):
-            await growth.log_growth("child1")
-
-
-@pytest.mark.asyncio
-async def test_log_growth_invalid_units(mock_api):
-    """Test logging growth with invalid units."""
-    with patch("huckleberry_mcp.tools.growth.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        with pytest.raises(ValueError, match="Invalid units"):
-            await growth.log_growth("child1", weight=10.5, units="invalid")
-
-
-@pytest.mark.asyncio
-async def test_get_latest_growth(mock_api):
-    """Test getting latest growth measurements."""
-    mock_api.get_growth_data = MagicMock(return_value={
-        "weight": 10.5,
-        "height": 24.0,
-        "head": 16.5,
-        "weight_units": "lbs",
-        "height_units": "in",
-        "head_units": "in",
-        "timestamp_sec": 1704103200
+async def test_reads_app_entered_imperial_growth(api, db):
+    """Record shaped exactly like ones the Huckleberry app writes (values from a real account)."""
+    db.seed(f"health/{CHILD}/data/1768000000000-abcdefghijklmnopqrst", {
+        "mode": "growth", "start": JAN10, "lastUpdated": JAN10, "offset": 300.0,
+        "weight": 6.1875, "weightUnits": "lbs.oz",          # 6 lb 3 oz
+        "height": 1.5416666666666667, "heightUnits": "ft.in",  # 18.5 in
+        "head": 13.2, "headUnits": "hin",
     })
-
-    with patch("huckleberry_mcp.tools.growth.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        result = await growth.get_latest_growth("child1")
-
-        assert result["weight"] == 10.5
-        assert result["height"] == 24.0
-        assert result["head"] == 16.5
+    [entry] = await growth.get_growth_history(CHILD, start_date="2026-01-10", end_date="2026-01-10")
+    assert entry["weight_display"] == "6 lb 3 oz"
+    assert entry["height"] == 18.5 and entry["height_units"] == "in"
+    assert entry["head"] == 13.2 and entry["head_units"] == "in"
 
 
-@pytest.mark.asyncio
-async def test_get_latest_growth_no_data(mock_api):
-    """Test getting latest growth when no measurements exist."""
-    mock_api.get_growth_data = MagicMock(return_value={
-        "weight_units": "kg",
-        "height_units": "cm",
-        "head_units": "hcm"
-    })
-
-    with patch("huckleberry_mcp.tools.growth.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        result = await growth.get_latest_growth("child1")
-
-        assert "No growth measurements" in result["message"]
+async def test_metric_growth_round_trip(api, db):
+    await growth.log_growth(CHILD, weight=5.2, height=55, head=37.5, units="metric", timestamp=START)
+    latest = await growth.get_latest_growth(CHILD)
+    assert (latest["weight"], latest["weight_units"]) == (5.2, "kg")
+    assert (latest["height"], latest["height_units"]) == (55.0, "cm")
+    assert (latest["head"], latest["head_units"]) == (37.5, "cm")
+    assert latest["weight_display"] is None
 
 
-@pytest.mark.asyncio
-async def test_get_growth_history(mock_api):
-    """Test getting growth history."""
-    mock_api.get_health_entries = MagicMock(return_value=[
-        {
-            "start": 1704103200,  # Unix timestamp
-            "weight": 10.5,
-            "height": 24.0,
-            "head": 16.5
-        }
-    ])
-
-    with patch("huckleberry_mcp.tools.growth.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        result = await growth.get_growth_history("child1", "2024-01-01", "2024-01-31")
-
-        assert len(result) == 1
-        assert result[0]["weight"] == 10.5
-        assert result[0]["height"] == 24.0
-        assert result[0]["head"] == 16.5
+async def test_latest_growth_none(api):
+    assert await growth.get_latest_growth(CHILD) == {"message": "No growth measurements found for this child"}
 
 
-@pytest.mark.asyncio
-async def test_log_growth_with_timestamp(mock_api):
-    """Test logging growth with custom timestamp for retroactive logging."""
-    with patch("huckleberry_mcp.tools.growth.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
+@pytest.mark.parametrize("kwargs,match", [
+    ({}, "At least one measurement"),
+    ({"weight": 5, "units": "stone"}, "Invalid units"),
+    ({"weight": -1}, "positive"),
+])
+async def test_log_growth_validation(api, db, kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        await growth.log_growth(CHILD, **kwargs)
+    assert _health_rows(db) == []
 
-        result = await growth.log_growth(
-            "child1",
-            weight=10.5,
-            height=24.0,
-            timestamp="2024-01-15T10:30:00Z"
-        )
 
-        assert result["success"] is True
-        assert result["weight"] == 10.5
-        assert result["height"] == 24.0
-        assert "2024-01-15" in result["timestamp"]
+async def test_growth_history_excludes_other_health_entries(api, db):
+    await growth.log_growth(CHILD, weight=5.0, units="metric", timestamp=START)
+    await health.log_temperature(CHILD, 99.1, timestamp="2026-01-10T14:00:00")
+    history = await growth.get_growth_history(CHILD, start_date="2026-01-10", end_date="2026-01-10")
+    assert len(history) == 1 and history[0]["weight"] == 5.0
+
+
+async def test_log_temperature(api, db):
+    result = await health.log_temperature(CHILD, 38.2, units="c", notes="fussy", timestamp=START)
+    assert result["units"] == "C"
+    [row] = _health_rows(db)
+    assert row["mode"] == "temperature" and row["amount"] == 38.2 and row["units"] == "C"
+    assert row["notes"] == "fussy"
+
+
+async def test_log_temperature_validation(api):
+    with pytest.raises(ValueError, match="Invalid units"):
+        await health.log_temperature(CHILD, 99, units="K")
+
+
+async def test_log_medicine_creates_then_reuses_type(api, db):
+    first = await health.log_medicine(CHILD, "Vitamin D", amount=1, units="ml", timestamp=START)
+    assert first["created_medicine"] is True
+    second = await health.log_medicine(CHILD, "vitamin d")
+    assert second["created_medicine"] is False and second["medicine_name"] == "Vitamin D"
+
+    assert len(db.subcollection(f"health/{CHILD}/types")) == 1
+    medicines = await health.list_medicines(CHILD)
+    # A dose without an amount keeps the previously remembered amount (library merge semantics)
+    assert medicines == [{"name": "Vitamin D", "last_amount": 1.0, "last_units": "ml"}]
+
+    rows = _health_rows(db)
+    assert [r["mode"] for r in rows] == ["medication", "medication"]
+    assert rows[0]["amount"] == 1.0 and rows[0]["units"] == "ml"
+
+
+@pytest.mark.parametrize("kwargs,match", [
+    ({"medicine_name": " "}, "must not be empty"),
+    ({"medicine_name": "Tylenol", "amount": 2.5}, "units is required"),
+    ({"medicine_name": "Tylenol", "amount": 2.5, "units": "mg"}, "Invalid units"),
+])
+async def test_log_medicine_validation(api, db, kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        await health.log_medicine(CHILD, **kwargs)
+    assert _health_rows(db) == []
+
+
+async def test_health_history_mixed_and_filtered(api, db):
+    await health.log_temperature(CHILD, 100.4, timestamp=START)
+    await health.log_medicine(CHILD, "Tylenol", amount=2.5, units="ml", timestamp="2026-01-10T13:05:00")
+    await growth.log_growth(CHILD, weight=11, timestamp="2026-01-10T13:10:00")
+
+    history = await health.get_health_history(CHILD, start_date="2026-01-10", end_date="2026-01-10")
+    assert [h["type"] for h in history] == ["temperature", "medication", "growth"]
+    assert history[0]["temperature"] == 100.4 and history[0]["units"] == "F"
+    assert history[1]["medicine_name"] == "Tylenol" and history[1]["amount"] == 2.5
+
+    only_meds = await health.get_health_history(
+        CHILD, start_date="2026-01-10", end_date="2026-01-10", entry_type="medication"
+    )
+    assert [h["type"] for h in only_meds] == ["medication"]
+
+    with pytest.raises(ValueError, match="Invalid entry_type"):
+        await health.get_health_history(CHILD, entry_type="vaccines")

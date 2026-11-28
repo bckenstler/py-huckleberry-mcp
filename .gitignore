@@ -45,3 +45,6 @@ htmlcov/
 
 # MCP
 *.log
+.mypy_cache/
+.ruff_cache/
+.hypothesis/

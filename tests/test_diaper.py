@@ -1,130 +1,81 @@
-"""Tests for diaper tracking tools."""
+"""Tests for diaper/potty tools, exercising the real huckleberry-api against the in-memory Firestore."""
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
-from zoneinfo import ZoneInfo
+
 from huckleberry_mcp.tools import diaper
+from tests.conftest import CHILD
+
+START = "2026-01-10T13:00:00"
 
 
-@pytest.fixture
-def mock_api():
-    """Create a mock API instance."""
-    api = AsyncMock()
-    api.get_children = MagicMock(return_value=[{"uid": "child1", "name": "Alice"}])
-    api.log_diaper = MagicMock()  # Synchronous, not async
-    api.get_diaper_intervals = MagicMock(return_value=[])  # Synchronous, not async
-    api._timezone = ZoneInfo("America/New_York")  # EST/EDT timezone
-    api._get_timezone_offset_minutes = MagicMock(return_value=-300.0)  # EST offset
-
-    # Mock Firestore client for log_diaper with timestamp
-    mock_firestore = MagicMock()
-    mock_collection = MagicMock()
-    mock_document = MagicMock()
-    mock_intervals_collection = MagicMock()
-    mock_interval_doc = MagicMock()
-
-    # Setup chain: client.collection("diaper").document(child_uid)
-    mock_firestore.collection.return_value = mock_collection
-    mock_collection.document.return_value = mock_document
-
-    # Setup chain: diaper_ref.collection("intervals").document(interval_id)
-    mock_document.collection.return_value = mock_intervals_collection
-    mock_intervals_collection.document.return_value = mock_interval_doc
-
-    api._get_firestore_client = MagicMock(return_value=mock_firestore)
-
-    return api
+def _intervals(db):
+    return sorted(db.subcollection(f"diaper/{CHILD}/intervals"), key=lambda i: i["start"])
 
 
-@pytest.mark.asyncio
-async def test_log_diaper_success(mock_api):
-    """Test logging a diaper change."""
-    with patch("huckleberry_mcp.tools.diaper.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        result = await diaper.log_diaper("child1", "both")
-
-        assert result["success"] is True
-        assert result["mode"] == "both"
-
-
-@pytest.mark.asyncio
-async def test_log_diaper_with_details(mock_api):
-    """Test logging a diaper change with color and consistency."""
-    with patch("huckleberry_mcp.tools.diaper.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        result = await diaper.log_diaper(
-            "child1",
-            "poo",
-            color="brown",
-            consistency="solid"
-        )
-
-        assert result["success"] is True
-        assert result["color"] == "brown"
-        assert result["consistency"] == "solid"
+async def test_log_diaper_full(api, db):
+    result = await diaper.log_diaper(
+        CHILD, mode="both", pee_amount="big", poo_amount="little", color="yellow",
+        consistency="runny", diaper_rash=True, notes="blowout", timestamp=START,
+    )
+    assert result["timestamp"] == "2026-01-10T13:00:00-05:00"
+    [interval] = _intervals(db)
+    assert interval["mode"] == "both"
+    assert interval["quantity"] == {"pee": 100.0, "poo": 0.0}
+    assert interval["color"] == "yellow" and interval["consistency"] == "runny"
+    assert interval["diaperRash"] is True and interval["notes"] == "blowout"
+    assert db.get(f"diaper/{CHILD}")["prefs"]["lastDiaper"]["mode"] == "both"
 
 
-@pytest.mark.asyncio
-async def test_log_diaper_invalid_mode(mock_api):
-    """Test logging diaper with invalid mode."""
-    with patch("huckleberry_mcp.tools.diaper.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        with pytest.raises(ValueError, match="Invalid mode"):
-            await diaper.log_diaper("child1", "invalid")
+async def test_log_diaper_minimal(api, db):
+    await diaper.log_diaper(CHILD, mode="dry")
+    [interval] = _intervals(db)
+    assert interval["mode"] == "dry"
+    assert "quantity" not in interval and "color" not in interval
 
 
-@pytest.mark.asyncio
-async def test_log_diaper_invalid_color(mock_api):
-    """Test logging diaper with invalid poo color."""
-    with patch("huckleberry_mcp.tools.diaper.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        with pytest.raises(ValueError, match="Invalid color"):
-            await diaper.log_diaper("child1", "poo", color="purple")
-
-
-@pytest.mark.asyncio
-async def test_get_diaper_history(mock_api):
-    """Test getting diaper history."""
-    # Mock get_diaper_intervals to return intervals with 'start' timestamp
-    mock_api.get_diaper_intervals = MagicMock(return_value=[
-        {
-            "start": 1704103200,  # Unix timestamp for 2024-01-01T10:00:00 UTC
-            "mode": "both",
-            "color": "brown",
-            "consistency": "solid",
-            "notes": "test note"
-        }
-    ])
-
-    with patch("huckleberry_mcp.tools.diaper.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        result = await diaper.get_diaper_history("child1", "2024-01-01", "2024-01-02")
-
-        assert len(result) == 1
-        assert result[0]["mode"] == "both"
-        assert result[0]["color"] == "brown"
-        assert result[0]["consistency"] == "solid"
+@pytest.mark.parametrize("kwargs,match", [
+    ({"mode": "wet"}, "Invalid mode"),
+    ({"pee_amount": "huge"}, "Invalid pee_amount"),
+    ({"poo_amount": "huge"}, "Invalid poo_amount"),
+    ({"color": "purple"}, "Invalid color"),
+    ({"consistency": "chunky"}, "Invalid consistency"),
+])
+async def test_log_diaper_validation(api, db, kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        await diaper.log_diaper(CHILD, **kwargs)
+    assert _intervals(db) == []
 
 
-@pytest.mark.asyncio
-async def test_log_diaper_with_timestamp(mock_api):
-    """Test logging diaper with custom timestamp for retroactive logging."""
-    with patch("huckleberry_mcp.tools.diaper.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
+async def test_log_potty(api, db):
+    result = await diaper.log_potty(CHILD, "wentPotty", mode="pee", timestamp=START)
+    assert result["how_it_happened"] == "wentPotty"
+    [interval] = _intervals(db)
+    assert interval["isPotty"] is True and interval["howItHappened"] == "wentPotty"
+    assert db.get(f"diaper/{CHILD}")["prefs"]["lastPotty"]["mode"] == "pee"
 
-        result = await diaper.log_diaper(
-            "child1",
-            mode="poo",
-            color="brown",
-            timestamp="2024-01-15T10:30:00Z"
-        )
 
-        assert result["success"] is True
-        assert result["mode"] == "poo"
-        assert result["color"] == "brown"
-        assert "2024-01-15" in result["timestamp"]
+async def test_log_potty_invalid_result(api, db):
+    with pytest.raises(ValueError, match="Invalid how_it_happened"):
+        await diaper.log_potty(CHILD, "success")
+
+
+async def test_history(api, db):
+    await diaper.log_diaper(CHILD, mode="poo", poo_amount="medium", color="green", timestamp=START)
+    await diaper.log_potty(CHILD, "accident", mode="pee", timestamp="2026-01-10T15:00:00")
+    await diaper.log_diaper(CHILD, mode="pee", timestamp="2026-01-12T09:00:00")
+
+    history = await diaper.get_diaper_history(CHILD, start_date="2026-01-10", end_date="2026-01-10")
+    assert len(history) == 2
+    assert history[0] == {
+        "timestamp": "2026-01-10T13:00:00-05:00",
+        "mode": "poo",
+        "is_potty": False,
+        "how_it_happened": None,
+        "pee_amount": None,
+        "poo_amount": "medium",
+        "color": "green",
+        "consistency": None,
+        "diaper_rash": False,
+        "notes": None,
+    }
+    assert history[1]["is_potty"] is True and history[1]["how_it_happened"] == "accident"

@@ -5,7 +5,8 @@ Timer State Machine
 Sleep sessions follow this state machine: IDLE -> RUNNING <-> PAUSED -> COMPLETED/CANCELLED
 
 Valid operations by state:
-- start_sleep: IDLE -> RUNNING (fails if session already active for this child)
+- start_sleep: IDLE -> RUNNING (fails if a session is already active, unless
+  start_time is given, in which case the active session's start is moved)
 - pause_sleep: RUNNING -> PAUSED (fails if not running)
 - resume_sleep: PAUSED -> RUNNING (fails if not paused)
 - complete_sleep: RUNNING/PAUSED -> saved to history (fails if no active session)
@@ -14,20 +15,31 @@ Valid operations by state:
 Only one sleep session can be active per child at a time.
 """
 
-import time
-import uuid
+from datetime import timedelta
 from typing import Any, Dict, List, Optional
-from datetime import datetime, timezone, timedelta
-from ..auth import get_authenticated_api
+
+from huckleberry_api.firebase_types import FirebaseSleepDetails
+
+from ..auth import get_authenticated_api, get_user_timezone
+from ..utils import (
+    parse_iso_datetime,
+    resolve_date_range,
+    resolve_time,
+    seconds_to_minutes,
+    timestamp_to_local_iso,
+)
 from .children import validate_child_uid
-from ..utils import iso_to_timestamp, iso_datetime_to_timestamp, timestamp_to_local_iso
+from .errors import tool_errors
+from .timers import get_sleep_timer, require_state, timer_state
 
 
+@tool_errors("log sleep")
 async def log_sleep(
     child_uid: str,
     start_time: str,
     end_time: Optional[str] = None,
-    duration_minutes: Optional[int] = None
+    duration_minutes: Optional[int] = None,
+    notes: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Directly log a completed sleep session without using the timer.
@@ -37,9 +49,11 @@ async def log_sleep(
 
     Args:
         child_uid: The child's unique identifier (from list_children)
-        start_time: Sleep start time in ISO format (e.g., "2026-01-30T14:30:00" or "2026-01-30T14:30:00Z")
+        start_time: Sleep start time in ISO format (e.g., "2026-01-30T14:30:00" or "2026-01-30T14:30:00Z").
+                    Times without an offset are interpreted in the user's timezone.
         end_time: Sleep end time in ISO format (optional if duration_minutes provided)
         duration_minutes: Sleep duration in minutes (optional if end_time provided)
+        notes: Optional notes to attach to the sleep entry
 
     Returns:
         Dict with keys:
@@ -48,152 +62,88 @@ async def log_sleep(
         - start_time (str): Logged start time in local ISO format
         - end_time (str): Logged end time in local ISO format
         - duration_minutes (int): Total sleep duration in minutes
-        - interval_id (str): Unique identifier for this sleep record
 
     Raises:
-        ValueError: If neither end_time nor duration_minutes is provided, or if both are provided
+        ValueError: If neither end_time nor duration_minutes is provided, if both are
+                    provided, or if the end is not after the start
         Exception: When API fails
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
+    if end_time is None and duration_minutes is None:
+        raise ValueError("Either end_time or duration_minutes must be provided")
+    if end_time is not None and duration_minutes is not None:
+        raise ValueError("Provide either end_time or duration_minutes, not both")
 
-        # Validate inputs
-        if end_time is None and duration_minutes is None:
-            raise ValueError("Either end_time or duration_minutes must be provided")
-        if end_time is not None and duration_minutes is not None:
-            raise ValueError("Provide either end_time or duration_minutes, not both")
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
 
-        # Get user's timezone from API for proper timestamp conversion
-        user_timezone = api._timezone
+    start_dt = parse_iso_datetime(start_time, tz)
+    if duration_minutes is not None:
+        if duration_minutes <= 0:
+            raise ValueError("duration_minutes must be positive")
+        end_dt = start_dt + timedelta(minutes=duration_minutes)
+    else:
+        assert end_time is not None  # checked above
+        end_dt = parse_iso_datetime(end_time, tz)
+        if end_dt <= start_dt:
+            raise ValueError("end_time must be after start_time")
 
-        # Convert start time to timestamp (using user's timezone for naive datetimes)
-        start_timestamp = iso_datetime_to_timestamp(start_time, user_timezone)
+    details = FirebaseSleepDetails(notes=notes) if notes else None
+    await api.log_sleep(child_uid, start_time=start_dt, end_time=end_dt, details=details)
 
-        # Calculate duration
-        if duration_minutes is not None:
-            duration_sec = duration_minutes * 60
-            end_timestamp = start_timestamp + duration_sec
-        else:
-            end_timestamp = iso_datetime_to_timestamp(end_time, user_timezone)
-            duration_sec = end_timestamp - start_timestamp
-
-            if duration_sec <= 0:
-                raise ValueError("end_time must be after start_time")
-
-        # Access Firestore client directly (following library's internal pattern)
-        client = api._get_firestore_client()
-        sleep_ref = client.collection("sleep").document(child_uid)
-
-        # Generate interval ID
-        interval_id = uuid.uuid4().hex[:16]
-
-        # Create interval document (matching complete_sleep structure)
-        interval_data = {
-            "_id": interval_id,
-            "start": start_timestamp,
-            "duration": duration_sec,
-            "offset": api._get_timezone_offset_minutes(),
-            "end_offset": api._get_timezone_offset_minutes(),
-            "details": {
-                "startSleepCondition": {
-                    "happy": False,
-                    "longTimeToFallAsleep": False,
-                    "10-20_minutes": False,
-                    "upset": False,
-                    "under_10_minutes": False,
-                },
-                "sleepLocations": {
-                    "car": False,
-                    "nursing": False,
-                    "wornOrHeld": False,
-                    "stroller": False,
-                    "coSleep": False,
-                    "nextToCarer": False,
-                    "onOwnInBed": False,
-                    "bottle": False,
-                    "swing": False,
-                },
-                "endSleepCondition": {
-                    "happy": False,
-                    "wokeUpChild": False,
-                    "upset": False,
-                },
-            },
-            "lastUpdated": time.time(),
-        }
-
-        # Write to intervals subcollection
-        sleep_ref.collection("intervals").document(interval_id).set(interval_data)
-
-        # Update prefs.lastSleep (matching complete_sleep behavior)
-        current_time = time.time()
-        last_sleep_data = {
-            "start": start_timestamp,
-            "duration": duration_sec,
-            "offset": api._get_timezone_offset_minutes(),
-        }
-
-        sleep_ref.update({
-            "prefs.lastSleep": last_sleep_data,
-            "prefs.timestamp": {"seconds": current_time},
-            "prefs.local_timestamp": current_time,
-        })
-
-        return {
-            "success": True,
-            "message": f"Sleep logged for child {child_uid}",
-            "start_time": timestamp_to_local_iso(start_timestamp, user_timezone),
-            "end_time": timestamp_to_local_iso(end_timestamp, user_timezone),
-            "duration_minutes": duration_sec // 60,
-            "interval_id": interval_id
-        }
-
-    except ValueError as e:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to log sleep: {str(e)}")
+    return {
+        "success": True,
+        "message": f"Sleep logged for child {child_uid}",
+        "start_time": timestamp_to_local_iso(start_dt.timestamp(), tz),
+        "end_time": timestamp_to_local_iso(end_dt.timestamp(), tz),
+        "duration_minutes": int((end_dt - start_dt).total_seconds() // 60),
+    }
 
 
-async def start_sleep(child_uid: str) -> Dict[str, Any]:
+@tool_errors("start sleep session")
+async def start_sleep(child_uid: str, start_time: Optional[str] = None) -> Dict[str, Any]:
     """
     Begin a sleep tracking session.
 
     Starts the sleep timer for the specified child. Only one sleep session
-    can be active per child at a time.
+    can be active per child at a time. If a session is already active and
+    start_time is given, the active session's start time is corrected instead.
 
     Args:
         child_uid: The child's unique identifier (from list_children)
+        start_time: Optional time the child fell asleep in ISO format. Defaults to now.
 
     Returns:
         Dict with keys:
-        - success (bool): True if session started
+        - success (bool): True if session started (or its start was adjusted)
         - message (str): Human-readable confirmation
         - timestamp (str): Session start time in local ISO format
 
     Raises:
-        ValueError: If child_uid is invalid
-        Exception: If a sleep session is already active for this child, or API fails
+        ValueError: If child_uid or start_time is invalid
+        Exception: If a sleep session is already active (and no start_time given), or API fails
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    start_dt = parse_iso_datetime(start_time, tz) if start_time else None
 
-        # Start sleep timer
-        api.start_sleep(child_uid)
+    state = timer_state(await get_sleep_timer(api, child_uid))
+    if state != "idle" and start_dt is None:
+        raise Exception(f"A sleep session is already {state} for child {child_uid}")
 
-        return {
-            "success": True,
-            "message": f"Sleep tracking started for child {child_uid}",
-            "timestamp": timestamp_to_local_iso(time.time(), api._timezone)
-        }
+    await api.start_sleep(child_uid, start_time=start_dt)
 
-    except ValueError as e:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to start sleep session: {str(e)}")
+    effective = start_dt or resolve_time(None, tz)
+    verb = "start time adjusted" if state != "idle" else "started"
+    return {
+        "success": True,
+        "message": f"Sleep tracking {verb} for child {child_uid}",
+        "timestamp": timestamp_to_local_iso(effective.timestamp(), tz),
+    }
 
 
+@tool_errors("pause sleep session")
 async def pause_sleep(child_uid: str) -> Dict[str, Any]:
     """
     Pause an active sleep tracking session.
@@ -214,25 +164,20 @@ async def pause_sleep(child_uid: str) -> Dict[str, Any]:
     Precondition:
         A sleep session must be active and running (started via start_sleep, not paused).
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    require_state(await get_sleep_timer(api, child_uid), ("running",), "sleep", "pause sleep")
 
-        # Pause sleep timer
-        api.pause_sleep(child_uid)
+    await api.pause_sleep(child_uid)
 
-        return {
-            "success": True,
-            "message": f"Sleep tracking paused for child {child_uid}",
-            "timestamp": timestamp_to_local_iso(time.time(), api._timezone)
-        }
-
-    except ValueError as e:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to pause sleep session: {str(e)}")
+    return {
+        "success": True,
+        "message": f"Sleep tracking paused for child {child_uid}",
+        "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
+    }
 
 
+@tool_errors("resume sleep session")
 async def resume_sleep(child_uid: str) -> Dict[str, Any]:
     """
     Resume a paused sleep tracking session.
@@ -253,26 +198,25 @@ async def resume_sleep(child_uid: str) -> Dict[str, Any]:
     Precondition:
         A sleep session must be paused (via pause_sleep).
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    require_state(await get_sleep_timer(api, child_uid), ("paused",), "sleep", "resume sleep")
 
-        # Resume sleep timer
-        api.resume_sleep(child_uid)
+    await api.resume_sleep(child_uid)
 
-        return {
-            "success": True,
-            "message": f"Sleep tracking resumed for child {child_uid}",
-            "timestamp": timestamp_to_local_iso(time.time(), api._timezone)
-        }
-
-    except ValueError as e:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to resume sleep session: {str(e)}")
+    return {
+        "success": True,
+        "message": f"Sleep tracking resumed for child {child_uid}",
+        "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
+    }
 
 
-async def complete_sleep(child_uid: str) -> Dict[str, Any]:
+@tool_errors("complete sleep session")
+async def complete_sleep(
+    child_uid: str,
+    start_time: Optional[str] = None,
+    end_time: Optional[str] = None,
+) -> Dict[str, Any]:
     """
     Complete and save a sleep tracking session.
 
@@ -280,6 +224,9 @@ async def complete_sleep(child_uid: str) -> Dict[str, Any]:
 
     Args:
         child_uid: The child's unique identifier (from list_children)
+        start_time: Optional corrected start time in ISO format (defaults to the timer's start)
+        end_time: Optional corrected end time in ISO format (defaults to the pause time
+                  if paused, otherwise now)
 
     Returns:
         Dict with keys:
@@ -288,31 +235,30 @@ async def complete_sleep(child_uid: str) -> Dict[str, Any]:
         - timestamp (str): Completion time in local ISO format
 
     Raises:
-        ValueError: If child_uid is invalid
+        ValueError: If child_uid or a time is invalid, or end_time precedes start_time
         Exception: If no active sleep session exists (running or paused), or API fails
 
     Precondition:
         A sleep session must be active (running or paused).
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    start_dt = parse_iso_datetime(start_time, tz) if start_time else None
+    end_dt = parse_iso_datetime(end_time, tz) if end_time else None
 
-        # Complete sleep timer
-        api.complete_sleep(child_uid)
+    require_state(await get_sleep_timer(api, child_uid), ("running", "paused"), "sleep", "complete sleep")
 
-        return {
-            "success": True,
-            "message": f"Sleep tracking completed and saved for child {child_uid}",
-            "timestamp": timestamp_to_local_iso(time.time(), api._timezone)
-        }
+    await api.complete_sleep(child_uid, start_time=start_dt, end_time=end_dt)
 
-    except ValueError as e:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to complete sleep session: {str(e)}")
+    return {
+        "success": True,
+        "message": f"Sleep tracking completed and saved for child {child_uid}",
+        "timestamp": resolve_time(None, tz).isoformat(),
+    }
 
 
+@tool_errors("cancel sleep session")
 async def cancel_sleep(child_uid: str) -> Dict[str, Any]:
     """
     Cancel and discard a sleep tracking session.
@@ -335,25 +281,20 @@ async def cancel_sleep(child_uid: str) -> Dict[str, Any]:
     Precondition:
         A sleep session must be active (running or paused).
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    require_state(await get_sleep_timer(api, child_uid), ("running", "paused"), "sleep", "cancel sleep")
 
-        # Cancel sleep timer
-        api.cancel_sleep(child_uid)
+    await api.cancel_sleep(child_uid)
 
-        return {
-            "success": True,
-            "message": f"Sleep tracking cancelled for child {child_uid}",
-            "timestamp": timestamp_to_local_iso(time.time(), api._timezone)
-        }
-
-    except ValueError as e:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to cancel sleep session: {str(e)}")
+    return {
+        "success": True,
+        "message": f"Sleep tracking cancelled for child {child_uid}",
+        "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
+    }
 
 
+@tool_errors("get sleep history")
 async def get_sleep_history(
     child_uid: str,
     start_date: Optional[str] = None,
@@ -365,54 +306,37 @@ async def get_sleep_history(
     Args:
         child_uid: The child's unique identifier (from list_children)
         start_date: Start date in ISO format (YYYY-MM-DD), defaults to 7 days ago
-        end_date: End date in ISO format (YYYY-MM-DD), defaults to today
+        end_date: End date in ISO format (YYYY-MM-DD, inclusive), defaults to now
 
     Returns:
-        List of dicts, each containing:
+        List of dicts sorted by start time, each containing:
         - start_time (str): Sleep start time in local ISO format
-        - end_time (str | None): Sleep end time in local ISO format, None if ongoing
+        - end_time (str): Sleep end time in local ISO format
         - duration_minutes (int): Total sleep duration in minutes
+        - notes (str | None): Notes if recorded
 
     Raises:
+        ValueError: If a date is malformed
         Exception: When API fails
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=7)
 
-        # Get user's timezone for proper date interpretation
-        user_timezone = api._timezone
+    intervals = await api.list_sleep_intervals(child_uid, range_start, range_end)
 
-        # Default to last 7 days if no dates provided
-        if not start_date:
-            start_timestamp = int((datetime.now(timezone.utc) - timedelta(days=7)).timestamp())
-        else:
-            start_timestamp = iso_to_timestamp(start_date, user_timezone)
+    result = []
+    for interval in sorted(intervals, key=lambda i: float(i.start)):
+        duration = float(interval.duration or 0)
+        result.append({
+            "start_time": timestamp_to_local_iso(interval.start, tz),
+            "end_time": timestamp_to_local_iso(float(interval.start) + duration, tz),
+            "duration_minutes": seconds_to_minutes(duration),
+            "notes": interval.details.notes if interval.details else None,
+        })
 
-        if not end_date:
-            end_timestamp = int(datetime.now(timezone.utc).timestamp())
-        else:
-            end_timestamp = iso_to_timestamp(end_date, user_timezone)
-
-        # Use get_sleep_intervals which returns list of dicts with 'start', 'end', 'duration'
-        intervals = api.get_sleep_intervals(child_uid, start_timestamp, end_timestamp)
-
-        result = []
-        for interval in intervals:
-            # Convert timestamps to ISO format in user's timezone
-            start_time = timestamp_to_local_iso(interval["start"], user_timezone)
-            end_time = timestamp_to_local_iso(interval["end"], user_timezone) if "end" in interval else None
-
-            result.append({
-                "start_time": start_time,
-                "end_time": end_time,
-                "duration_minutes": interval.get("duration", 0) // 60,  # Convert backend seconds to user minutes
-            })
-
-        return result
-
-    except Exception as e:
-        raise Exception(f"Failed to get sleep history: {str(e)}")
+    return result
 
 
 def register_sleep_tools(mcp):

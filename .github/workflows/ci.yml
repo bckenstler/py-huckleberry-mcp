@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Mondays 14:17 UTC: check the newest huckleberry-api release before it bites
+    - cron: "17 14 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint, type check, test (${{ matrix.os }})
+    if: github.event_name != 'schedule'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install (locked)
+        run: uv sync --locked --extra dev
+      - name: Ruff
+        run: uv run ruff check src tests
+      - name: Mypy
+        run: uv run mypy
+      - name: Pytest
+        run: uv run pytest -q
+      - name: Server starts and lists its tools over stdio
+        run: |
+          uv run python - <<'PY'
+          import asyncio, os
+          from fastmcp import Client
+          from fastmcp.client.transports import StdioTransport
+
+          async def main():
+              env = {k: v for k, v in os.environ.items() if not k.startswith("HUCKLEBERRY_")}
+              async with Client(StdioTransport(command="uv", args=["run", "huckleberry-mcp"], env=env)) as client:
+                  tools = await client.list_tools()
+                  assert len(tools) > 40, len(tools)
+                  print(f"{len(tools)} tools listed")
+
+          asyncio.run(main())
+          PY
+
+  pip-install:
+    name: pip install (no uv)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install with pip
+        run: python -m pip install -e .
+      - name: Import the server
+        run: python -c "from huckleberry_mcp.server import mcp; print('ok')"
+
+  latest-library:
+    name: Tests against newest huckleberry-api
+    # Weekly, or on demand. Ignores the <0.6 pin to surface breaking releases early.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install, then upgrade huckleberry-api past the pin
+        run: |
+          uv sync --extra dev
+          uv pip install --upgrade-package huckleberry-api huckleberry-api
+          uv pip show huckleberry-api | grep -i '^version'
+      - name: Mypy
+        run: uv run --no-sync mypy
+      - name: Pytest
+        run: uv run --no-sync pytest -q

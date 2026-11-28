@@ -1,63 +1,31 @@
-"""Tests for child management tools."""
+"""Tests for child management tools (real huckleberry-api over the in-memory Firestore)."""
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
-from huckleberry_mcp.tools.children import list_children, validate_child_uid, get_child_name
+
+from huckleberry_mcp.tools import children
+from tests.conftest import CHILD, OTHER_CHILD
 
 
-@pytest.fixture
-def mock_api():
-    """Create a mock API instance."""
-    api = AsyncMock()
-    # get_children is synchronous, not async! Use MagicMock for synchronous methods
-    api.get_children = MagicMock(return_value=[
-        {"uid": "child1", "name": "Alice", "birthDate": "2023-01-15"},
-        {"uid": "child2", "name": "Bob", "birthDate": "2024-03-20"},
-    ])
-    return api
+async def test_list_children_uses_child_doc_name_and_falls_back_to_nickname(api):
+    result = await children.list_children()
+    assert result == [
+        {"uid": CHILD, "name": "Alice", "birth_date": "2025-06-01"},
+        {"uid": OTHER_CHILD, "name": "Ben", "birth_date": None},
+    ]
 
 
-@pytest.mark.asyncio
-async def test_list_children(mock_api):
-    """Test listing children."""
-    with patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-        result = await list_children()
-
-        assert len(result) == 2
-        assert result[0]["uid"] == "child1"
-        assert result[0]["name"] == "Alice"
-        assert result[0]["birth_date"] == "2023-01-15"
-        assert result[1]["uid"] == "child2"
-        assert result[1]["name"] == "Bob"
+async def test_get_child_name(api):
+    assert await children.get_child_name(CHILD) == "Alice"
+    assert await children.get_child_name("nope") is None
 
 
-@pytest.mark.asyncio
-async def test_validate_child_uid_valid(mock_api):
-    """Test validating a valid child UID."""
-    with patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-        result = await validate_child_uid("child1")
-        assert result is True
+async def test_validate_child_uid(api):
+    assert await children.validate_child_uid(CHILD) is True
+    with pytest.raises(ValueError, match="Invalid child_uid 'nope'"):
+        await children.validate_child_uid("nope")
 
 
-@pytest.mark.asyncio
-async def test_validate_child_uid_invalid(mock_api):
-    """Test validating an invalid child UID."""
-    with patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-        with pytest.raises(ValueError, match="Invalid child_uid"):
-            await validate_child_uid("invalid_uid")
-
-
-@pytest.mark.asyncio
-async def test_get_child_name_found(mock_api):
-    """Test getting child name when found."""
-    with patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-        result = await get_child_name("child1")
-        assert result == "Alice"
-
-
-@pytest.mark.asyncio
-async def test_get_child_name_not_found(mock_api):
-    """Test getting child name when not found."""
-    with patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-        result = await get_child_name("invalid_uid")
-        assert result is None
+async def test_list_children_missing_user_doc(api, db):
+    db.docs.pop("users/user1")
+    with pytest.raises(Exception, match="User profile not found"):
+        await children.list_children()
