@@ -27,6 +27,7 @@ from ..utils import (
 )
 from .children import validate_child_uid
 from .errors import tool_errors
+from .history import read_history, skipped_warning
 from .timers import ensure_tracker_document, get_pump_timer, require_state, timer_state
 
 VOLUME_UNITS: tuple[VolumeUnits, ...] = ("oz", "ml")
@@ -332,6 +333,11 @@ async def get_pump_history(
         - units (str): "oz" or "ml"
         - notes (str | None)
 
+        If some stored entries can't be read (values the huckleberry-api library doesn't
+        recognize), every readable entry is still returned and one final item is appended:
+        {"warning": str, "skipped": [{"time": str | None, "problem": str}, ...]}.
+        Tell the user about it rather than ignoring it.
+
     Raises:
         ValueError: If a date is malformed
         Exception: When API fails
@@ -341,7 +347,7 @@ async def get_pump_history(
     tz = get_user_timezone()
     range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=7)
 
-    intervals = await api.list_pump_intervals(child_uid, range_start, range_end)
+    intervals, skipped = await read_history(api, "pump", child_uid, range_start, range_end, tz)
 
     result = []
     for interval in sorted(intervals, key=lambda i: float(i.start)):
@@ -355,7 +361,7 @@ async def get_pump_history(
             "units": interval.units,
             "notes": interval.notes,
         })
-    return result
+    return result + skipped_warning(skipped)
 
 
 def register_pump_tools(mcp):

@@ -6,6 +6,7 @@ from ..auth import get_authenticated_api, get_user_timezone
 from ..utils import require_choice, resolve_date_range, resolve_time, timestamp_to_local_iso
 from .children import validate_child_uid
 from .errors import tool_errors
+from .history import read_history, skipped_warning
 from .legacy import REPAIR_HINT, has_legacy_last_growth
 from .timers import ensure_tracker_document
 
@@ -195,6 +196,11 @@ async def get_growth_history(
         - weight_units, height_units, head_units (str | None): "lb"/"kg", "in"/"cm", "in"/"cm"
         - weight_display (str | None): Imperial weight as pounds and ounces
 
+        If some stored entries can't be read (values the huckleberry-api library doesn't
+        recognize), every readable entry is still returned and one final item is appended:
+        {"warning": str, "skipped": [{"time": str | None, "problem": str}, ...]}.
+        Tell the user about it rather than ignoring it.
+
     Raises:
         ValueError: If a date is malformed
         Exception: When API fails
@@ -204,7 +210,7 @@ async def get_growth_history(
     tz = get_user_timezone()
     range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=30)
 
-    entries = await api.list_health_entries(child_uid, range_start, range_end)
+    entries, skipped = await read_history(api, "health", child_uid, range_start, range_end, tz)
 
     result = []
     for entry in sorted(entries, key=lambda e: float(e.start)):
@@ -215,7 +221,7 @@ async def get_growth_history(
             **growth_reading(entry),
         })
 
-    return result
+    return result + skipped_warning(skipped)
 
 
 def register_growth_tools(mcp):

@@ -51,6 +51,10 @@ These are real huckleberry-api 0.5 behaviours; each has a test, don't remove the
 - `switch_nursing_side` always resumes a paused session - the tool re-pauses it.
 - `log_activity` resets that activity's live timer - the tool refuses while it runs.
 - `complete_nursing` silently saves nothing if the timer lacks a start time - the tool errors.
+- **History silently truncates**: the library's `list_*` methods stop at the first entry that
+  fails validation and return the partial list (they only log "Error fetching ..."). History
+  tools call `read_history` (`tools/history.py`), which detects that log, re-reads entry by
+  entry, and appends a `{"warning", "skipped"}` item. Always use it for history reads.
 - Pump and activity timers have no public getter; `timers.py` reads them through
   `api._get_firestore_client()` plus the library's public pydantic models.
 

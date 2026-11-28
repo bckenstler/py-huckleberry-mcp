@@ -350,6 +350,7 @@ uv run pytest tests/ --cov=huckleberry_mcp --cov-report=html
 
 - Every tool goes through `huckleberry-api`'s public methods; the server no longer writes Firestore documents directly.
 - The library ignores invalid timer transitions without reporting them, so timer tools read the current timer state first and return a clear error instead.
+- The library's history readers stop at the first stored entry they can't parse and return a shortened list without any error. History tools detect this, re-read the range entry by entry, and return every readable entry plus a final `{"warning": ..., "skipped": [...]}` item naming the unreadable ones.
 - Durations are stored in seconds and shown in minutes; times are shown in your configured timezone.
 - The server starts successfully even with invalid credentials, returning helpful errors when tools are called.
 

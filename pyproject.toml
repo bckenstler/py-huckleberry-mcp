@@ -46,3 +46,7 @@ python_version = "3.14"
 files = ["src/huckleberry_mcp"]
 check_untyped_defs = true
 warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["google.cloud", "google.cloud.*"]
+ignore_missing_imports = true

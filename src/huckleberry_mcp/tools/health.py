@@ -14,6 +14,7 @@ from ..utils import optional_choice, require_choice, resolve_date_range, resolve
 from .children import validate_child_uid
 from .errors import tool_errors
 from .growth import growth_reading
+from .history import read_history, skipped_warning
 from .timers import ensure_tracker_document
 
 TEMPERATURE_UNITS: tuple[TemperatureUnits, ...] = typing.get_args(TemperatureUnits)
@@ -214,6 +215,11 @@ async def get_health_history(
         Medication entries: medicine_name (str), amount (float), units (str | None), notes (str)
         Growth entries: same fields as get_growth_history (heights in inches or cm)
 
+        If some stored entries can't be read (values the huckleberry-api library doesn't
+        recognize), every readable entry is still returned and one final item is appended:
+        {"warning": str, "skipped": [{"time": str | None, "problem": str}, ...]}.
+        Tell the user about it rather than ignoring it.
+
     Raises:
         ValueError: If entry_type or a date is invalid
         Exception: When API fails
@@ -226,7 +232,7 @@ async def get_health_history(
     tz = get_user_timezone()
     range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=30)
 
-    entries = await api.list_health_entries(child_uid, range_start, range_end)
+    entries, skipped = await read_history(api, "health", child_uid, range_start, range_end, tz)
 
     result = []
     for entry in sorted(entries, key=lambda e: float(e.start)):
@@ -249,7 +255,7 @@ async def get_health_history(
             item.update(growth_reading(entry))
         result.append(item)
 
-    return result
+    return result + skipped_warning(skipped)
 
 
 def register_health_tools(mcp):
