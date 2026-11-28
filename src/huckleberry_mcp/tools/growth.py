@@ -162,7 +162,7 @@ async def get_latest_growth(child_uid: str) -> Dict[str, Any]:
     growth = await api.get_latest_growth(child_uid)
 
     if growth is None and await has_legacy_last_growth(api, child_uid):
-        raise Exception("Latest growth entry uses legacy unit codes." + REPAIR_HINT)
+        raise Exception("The latest growth entry is in the older unit format." + REPAIR_HINT)
     if growth is None or (growth.weight is None and growth.height is None and growth.head is None):
         return {
             "message": "No growth measurements found for this child"
