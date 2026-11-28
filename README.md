@@ -17,7 +17,9 @@ A Model Context Protocol (MCP) server built with FastMCP that interfaces with th
 
 ## Prerequisites
 
-- Python 3.14 or higher (required by `huckleberry-api` 0.2+; `uv sync` downloads it automatically)
+- Python 3.14 (required by `huckleberry-api` 0.2+; `uv sync` downloads it automatically).
+  The repo's `.python-version` pins 3.14 because some dependencies don't ship Python 3.15
+  builds yet - with pip, create the virtualenv with `python3.14` rather than a newer Python.
 - A Huckleberry account with valid credentials
 - Claude Desktop application (for integration)
 - `uv` package manager (recommended) or `pip`

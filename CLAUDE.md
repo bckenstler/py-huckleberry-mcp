@@ -7,7 +7,9 @@ each with a `register_*_tools(mcp)` called from `server.py`.
 
 ## Commands
 
-Python **3.14+** is required (huckleberry-api needs it); `uv` installs it automatically.
+Python **3.14** is required (huckleberry-api needs 3.14+) and pinned in `.python-version`:
+some dependencies (e.g. `rpds-py`) have no Python 3.15 builds yet, so don't remove the pin
+until they do. `uv` installs 3.14 automatically.
 
 ```bash
 uv sync --extra dev
