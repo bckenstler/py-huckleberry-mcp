@@ -8,6 +8,7 @@ from ..auth import get_authenticated_api, get_user_timezone
 from ..utils import require_choice, resolve_date_range, resolve_time, timestamp_to_local_iso
 from .children import validate_child_uid
 from .errors import tool_errors
+from .growth import growth_reading
 from .timers import ensure_tracker_document
 
 
@@ -208,7 +209,7 @@ async def get_health_history(
         - timestamp (str): Time in local ISO format
         Temperature entries: temperature (float), units (str), notes (str | None)
         Medication entries: medicine_name (str), amount (float), units (str | None), notes (str)
-        Growth entries: weight, height, head (float | None) and their *_units
+        Growth entries: same fields as get_growth_history (heights in inches or cm)
 
     Raises:
         ValueError: If entry_type or a date is invalid
@@ -242,14 +243,7 @@ async def get_health_history(
                 "notes": entry.notes,
             })
         elif entry.mode == "growth":
-            item.update({
-                "weight": entry.weight,
-                "height": entry.height,
-                "head": entry.head,
-                "weight_units": entry.weightUnits,
-                "height_units": entry.heightUnits,
-                "head_units": entry.headUnits,
-            })
+            item.update(growth_reading(entry))
         result.append(item)
 
     return result

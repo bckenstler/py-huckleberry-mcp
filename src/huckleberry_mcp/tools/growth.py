@@ -8,6 +8,43 @@ from .errors import tool_errors
 from .timers import ensure_tracker_document
 from .legacy import REPAIR_HINT, has_legacy_last_growth
 
+# How the Huckleberry app stores imperial growth (verified against app-entered data):
+#   weightUnits "lbs.oz" -> decimal pounds (6 lb 3 oz is stored as 6.1875)
+#   heightUnits "ft.in"  -> decimal FEET   (18.5 in is stored as 1.5417)
+#   headUnits   "hin"    -> inches
+# huckleberry-api writes the height value as given, so imperial heights must be
+# converted from inches to feet before logging, and back to inches when reading.
+INCHES_PER_FOOT = 12.0
+
+_UNIT_LABELS = {"kg": "kg", "lbs.oz": "lb", "cm": "cm", "ft.in": "in", "hcm": "cm", "hin": "in"}
+
+
+def _format_pounds(pounds: float) -> str:
+    whole = int(pounds)
+    ounces = round((pounds - whole) * 16, 1)
+    if ounces >= 16:
+        whole, ounces = whole + 1, 0.0
+    return f"{whole} lb {ounces:g} oz"
+
+
+def growth_reading(entry) -> Dict[str, Any]:
+    """Present a stored growth entry in everyday units (lb / in / kg / cm)."""
+    height = entry.height
+    if height is not None and entry.heightUnits == "ft.in":
+        height = round(float(height) * INCHES_PER_FOOT, 2)
+    weight_display = None
+    if entry.weight is not None and entry.weightUnits == "lbs.oz":
+        weight_display = _format_pounds(float(entry.weight))
+    return {
+        "weight": entry.weight,
+        "height": height,
+        "head": entry.head,
+        "weight_units": _UNIT_LABELS.get(entry.weightUnits, entry.weightUnits),
+        "height_units": _UNIT_LABELS.get(entry.heightUnits, entry.heightUnits),
+        "head_units": _UNIT_LABELS.get(entry.headUnits, entry.headUnits),
+        "weight_display": weight_display,
+    }
+
 
 @tool_errors("log growth measurements", health=True)
 async def log_growth(
@@ -25,8 +62,9 @@ async def log_growth(
 
     Args:
         child_uid: The child's unique identifier (from list_children)
-        weight: Weight measurement (lbs if imperial, kg if metric) (optional)
-        height: Height measurement (inches if imperial, cm if metric) (optional)
+        weight: Weight measurement (decimal pounds if imperial - e.g. 6 lb 3 oz is 6.1875 -
+                or kg if metric) (optional)
+        height: Height/length measurement (inches if imperial, cm if metric) (optional)
         head: Head circumference (inches if imperial, cm if metric) (optional)
         units: Measurement system - "imperial" or "metric" (default "imperial")
         timestamp: Optional timestamp in ISO format for retroactive logging. If not provided, uses current time.
@@ -66,7 +104,8 @@ async def log_growth(
         child_uid,
         start_time=measured_dt,
         weight=weight,
-        height=height,
+        # The app stores imperial height in decimal feet
+        height=height / INCHES_PER_FOOT if (height is not None and units == "imperial") else height,
         head=head,
         units=units,
     )
@@ -100,12 +139,13 @@ async def get_latest_growth(child_uid: str) -> Dict[str, Any]:
 
     Returns:
         Dict with keys (when measurements exist):
-        - weight (float | None): Latest weight value
-        - height (float | None): Latest height value
-        - head (float | None): Latest head circumference
-        - weight_units (str | None): "kg" or "lbs.oz" (imperial)
-        - height_units (str | None): "cm" or "ft.in" (imperial)
-        - head_units (str | None): "hcm" (cm) or "hin" (inches)
+        - weight (float | None): Latest weight (decimal pounds or kg)
+        - height (float | None): Latest height (inches or cm)
+        - head (float | None): Latest head circumference (inches or cm)
+        - weight_units (str | None): "lb" or "kg"
+        - height_units (str | None): "in" or "cm"
+        - head_units (str | None): "in" or "cm"
+        - weight_display (str | None): Imperial weight as pounds and ounces, e.g. "6 lb 3 oz"
         - timestamp (str): Measurement time in local ISO format
 
         OR when no measurements exist:
@@ -127,12 +167,7 @@ async def get_latest_growth(child_uid: str) -> Dict[str, Any]:
         }
 
     return {
-        "weight": growth.weight,
-        "height": growth.height,
-        "head": growth.head,
-        "weight_units": growth.weightUnits,
-        "height_units": growth.heightUnits,
-        "head_units": growth.headUnits,
+        **growth_reading(growth),
         "timestamp": timestamp_to_local_iso(growth.start, get_user_timezone()),
     }
 
@@ -155,7 +190,8 @@ async def get_growth_history(
         List of dicts sorted by time, each containing:
         - timestamp (str): Measurement time in local ISO format
         - weight (float | None), height (float | None), head (float | None)
-        - weight_units (str | None), height_units (str | None), head_units (str | None)
+        - weight_units, height_units, head_units (str | None): "lb"/"kg", "in"/"cm", "in"/"cm"
+        - weight_display (str | None): Imperial weight as pounds and ounces
 
     Raises:
         ValueError: If a date is malformed
@@ -174,12 +210,7 @@ async def get_growth_history(
             continue
         result.append({
             "timestamp": timestamp_to_local_iso(entry.start, tz),
-            "weight": entry.weight,
-            "height": entry.height,
-            "head": entry.head,
-            "weight_units": entry.weightUnits,
-            "height_units": entry.heightUnits,
-            "head_units": entry.headUnits,
+            **growth_reading(entry),
         })
 
     return result

@@ -49,15 +49,19 @@ async def test_repair_fixes_units_only_and_unblocks_writes(api, legacy_db):
 
     last = legacy_db.get(f"health/{CHILD}")["prefs"]["lastGrowthEntry"]
     assert last["weightUnits"] == "lbs.oz" and last["heightUnits"] == "ft.in"
-    assert last["headUnits"] == "hin" and last["weight"] == 11.0 and last["height"] == 22.0
+    # Weight was already decimal pounds; height was inches and is now decimal feet
+    assert last["weight"] == 11.0 and last["height"] == pytest.approx(22.0 / 12)
+    assert last["headUnits"] == "hin" and last["head"] == 15.0
     row = legacy_db.get(f"health/{CHILD}/data/1768000000000-aaaa")
     assert row["weightUnits"] == "lbs.oz" and row["heightUnits"] == "ft.in"
+    assert row["height"] == pytest.approx(22.0 / 12)
     multi = legacy_db.get(f"health/{CHILD}/data/multi1")["data"]["1767000000000-bbbb"]
     assert multi["weightUnits"] == "lbs.oz"
 
     # Everything works again, and a second run is a no-op
     latest = await growth.get_latest_growth(CHILD)
     assert latest["weight"] == 11.0
+    assert latest["height"] == pytest.approx(22.0) and latest["height_units"] == "in"
     await health.log_temperature(CHILD, 99.0)
     history = await growth.get_growth_history(CHILD, start_date="2025-12-01", end_date="2026-01-31")
     assert len(history) == 2

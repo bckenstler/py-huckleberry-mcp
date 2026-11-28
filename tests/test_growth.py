@@ -6,6 +6,7 @@ from huckleberry_mcp.tools import growth, health
 from tests.conftest import CHILD
 
 START = "2026-01-10T13:00:00"
+JAN10 = 1768068000.0  # START as a Unix timestamp
 
 
 def _health_rows(db):
@@ -22,12 +23,43 @@ async def test_log_growth_metric(api, db):
     assert row["head"] == 37.5 and row["headUnits"] == "hcm"
 
 
-async def test_log_growth_imperial_and_latest(api, db):
-    await growth.log_growth(CHILD, weight=11.5, timestamp=START)
+async def test_log_growth_imperial_stores_app_format(api, db):
+    """The app stores imperial weight in decimal pounds and height in decimal FEET."""
+    await growth.log_growth(CHILD, weight=11.5, height=24, head=16, timestamp=START)
+    [row] = _health_rows(db)
+    assert row["weight"] == 11.5 and row["weightUnits"] == "lbs.oz"
+    assert row["height"] == 2.0 and row["heightUnits"] == "ft.in"
+    assert row["head"] == 16.0 and row["headUnits"] == "hin"
+
     latest = await growth.get_latest_growth(CHILD)
-    assert latest["weight"] == 11.5
-    assert latest["weight_units"] == "lbs.oz"
+    assert latest["weight"] == 11.5 and latest["weight_units"] == "lb"
+    assert latest["weight_display"] == "11 lb 8 oz"
+    assert latest["height"] == 24.0 and latest["height_units"] == "in"
+    assert latest["head"] == 16.0 and latest["head_units"] == "in"
     assert latest["timestamp"] == "2026-01-10T13:00:00-05:00"
+
+
+async def test_reads_app_entered_imperial_growth(api, db):
+    """Record shaped exactly like ones the Huckleberry app writes (values from a real account)."""
+    db.seed(f"health/{CHILD}/data/1768000000000-abcdefghijklmnopqrst", {
+        "mode": "growth", "start": JAN10, "lastUpdated": JAN10, "offset": 300.0,
+        "weight": 6.1875, "weightUnits": "lbs.oz",          # 6 lb 3 oz
+        "height": 1.5416666666666667, "heightUnits": "ft.in",  # 18.5 in
+        "head": 13.2, "headUnits": "hin",
+    })
+    [entry] = await growth.get_growth_history(CHILD, start_date="2026-01-10", end_date="2026-01-10")
+    assert entry["weight_display"] == "6 lb 3 oz"
+    assert entry["height"] == 18.5 and entry["height_units"] == "in"
+    assert entry["head"] == 13.2 and entry["head_units"] == "in"
+
+
+async def test_metric_growth_round_trip(api, db):
+    await growth.log_growth(CHILD, weight=5.2, height=55, head=37.5, units="metric", timestamp=START)
+    latest = await growth.get_latest_growth(CHILD)
+    assert (latest["weight"], latest["weight_units"]) == (5.2, "kg")
+    assert (latest["height"], latest["height_units"]) == (55.0, "cm")
+    assert (latest["head"], latest["head_units"]) == (37.5, "cm")
+    assert latest["weight_display"] is None
 
 
 async def test_latest_growth_none(api):

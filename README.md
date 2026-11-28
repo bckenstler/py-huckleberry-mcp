@@ -404,12 +404,15 @@ MIT License - See LICENSE file for details
 - `switch_feeding_side` on a paused session keeps it paused (the library would otherwise resume it).
 - `log_activity` refuses to log an activity whose timer is currently running (the library would discard the live timer).
 - An activity's saved duration runs from start to completion; paused time is not subtracted (same as the app).
-- Imperial growth entries are stored with the app's `lbs.oz` / `ft.in` unit codes.
-  Earlier versions of this server saved them as `lbs` / `in`, which `huckleberry-api` 0.5
+- Imperial growth is stored the way the app stores it: weight as decimal pounds under
+  `lbs.oz` (6 lb 3 oz = 6.1875) and height as decimal **feet** under `ft.in` (18.5 in =
+  1.5417). The tools still take and return inches, converting internally; readings now
+  report units as `lb`/`in`/`kg`/`cm` and include a `weight_display` like "6 lb 3 oz".
+  Earlier versions of this server saved them as `lbs` / `in` (heights in inches), which `huckleberry-api` 0.5
   rejects: until fixed, `log_growth`, `log_temperature` and `log_medicine` fail for that
   child, and those entries are missing from history. If you logged imperial growth with an
   earlier version, ask Claude to "run repair_growth_units" (it does a dry run first, then
-  fixes only the unit codes when you confirm).
+  converts them when you confirm: unit codes are updated and heights divided by 12).
 
 ### v0.2.0 - FastMCP Migration (2026-01-31)
 

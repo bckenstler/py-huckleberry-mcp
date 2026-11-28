@@ -2,8 +2,8 @@
 
 Versions of huckleberry-mcp before the huckleberry-api 0.5 upgrade wrote
 imperial growth measurements with unit codes ``"lbs"`` and ``"in"``. The app
-(and huckleberry-api 0.5's strict models) use ``"lbs.oz"`` and ``"ft.in"``
-for the same decimal-pound / inch values. huckleberry-api validates the whole
+(and huckleberry-api 0.5's strict models) use ``"lbs.oz"`` for decimal pounds
+and ``"ft.in"`` for decimal feet, so legacy heights must also be divided by 12. huckleberry-api validates the whole
 ``health/{child_uid}`` document before every health write, so a single legacy
 ``prefs.lastGrowthEntry`` makes log_growth, log_temperature and log_medicine
 fail, and legacy history rows are skipped from health history.
@@ -17,9 +17,12 @@ from ..auth import get_authenticated_api
 from .children import validate_child_uid
 from .errors import tool_errors
 
+# unit field -> (legacy code, app code, value field, factor applied to the stored value)
+# Legacy "lbs" values were decimal pounds, which is what the app stores under "lbs.oz".
+# Legacy "in" values were inches, but the app stores "ft.in" heights in decimal feet.
 LEGACY_UNIT_FIXES = {
-    "weightUnits": {"lbs": "lbs.oz"},
-    "heightUnits": {"in": "ft.in"},
+    "weightUnits": ("lbs", "lbs.oz", "weight", 1.0),
+    "heightUnits": ("in", "ft.in", "height", 1 / 12),
 }
 
 REPAIR_HINT = (
@@ -28,15 +31,18 @@ REPAIR_HINT = (
 )
 
 
-def _fixes_for(entry: Any) -> Dict[str, str]:
-    """Return {field: new_value} for legacy unit codes in a growth entry dict."""
+def _fixes_for(entry: Any) -> Dict[str, Any]:
+    """Return {field: new_value} that converts a legacy growth entry dict to app units."""
     if not isinstance(entry, dict):
         return {}
-    fixes = {}
-    for field, mapping in LEGACY_UNIT_FIXES.items():
-        value = entry.get(field)
-        if value in mapping:
-            fixes[field] = mapping[value]
+    fixes: Dict[str, Any] = {}
+    for unit_field, (legacy, current, value_field, factor) in LEGACY_UNIT_FIXES.items():
+        if entry.get(unit_field) != legacy:
+            continue
+        fixes[unit_field] = current
+        value = entry.get(value_field)
+        if isinstance(value, (int, float)) and factor != 1.0:
+            fixes[value_field] = float(value) * factor
     return fixes
 
 
@@ -101,9 +107,10 @@ async def repair_growth_units(child_uid: str, dry_run: bool = True) -> Dict[str,
     Fix growth entries saved by older versions of this server with legacy unit codes.
 
     Older versions saved imperial measurements with weight unit "lbs" and height unit "in".
-    The Huckleberry app uses "lbs.oz" and "ft.in" for the same values. Until fixed, logging
-    growth, temperature or medicine fails for the child, and those entries are missing from
-    growth/health history. Only the unit codes are changed; measurement values are untouched.
+    The Huckleberry app uses "lbs.oz" (decimal pounds - weights are kept as is) and "ft.in"
+    (decimal feet - legacy heights in inches are divided by 12). Until fixed, logging growth,
+    temperature or medicine fails for the child, and those entries are missing from
+    growth/health history. Weights and head sizes are not changed.
 
     Args:
         child_uid: The child's unique identifier (from list_children)
@@ -141,7 +148,7 @@ async def repair_growth_units(child_uid: str, dry_run: bool = True) -> Dict[str,
             "codes. Call again with dry_run=False to fix them."
         )
     else:
-        message = f"Fixed unit codes on {fixed} growth entr{'y' if fixed == 1 else 'ies'}."
+        message = f"Converted {fixed} growth entr{'y' if fixed == 1 else 'ies'}."
 
     return {
         "dry_run": dry_run,
