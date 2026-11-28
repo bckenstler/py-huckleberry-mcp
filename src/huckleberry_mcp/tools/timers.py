@@ -17,6 +17,7 @@ from huckleberry_api.firebase_types import (
 from ..auth import get_authenticated_api, get_user_timezone
 from ..utils import ms_to_local_iso, timestamp_to_local_iso
 from .children import validate_child_uid
+from .errors import tool_errors
 
 ACTIVITY_MODES = (
     "bath",
@@ -106,6 +107,7 @@ def require_state(timer, allowed: tuple[str, ...], tracker: str, action: str) ->
     raise TimerStateError(f"Cannot {action}: a {tracker} session is already active ({state})")
 
 
+@tool_errors("get active timers")
 async def get_active_timers(child_uid: str) -> Dict[str, Any]:
     """
     Show which timers (sleep, breastfeeding, pumping, activity) are currently running or paused.
@@ -128,64 +130,58 @@ async def get_active_timers(child_uid: str) -> Dict[str, Any]:
         ValueError: If child_uid is invalid
         Exception: When API fails
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
 
-        sleep = await get_sleep_timer(api, child_uid)
-        sleep_state = timer_state(sleep)
-        sleep_info: Dict[str, Optional[Any]] = {
-            "state": sleep_state,
-            "start_time": ms_to_local_iso(sleep.timerStartTime, tz) if sleep_state != "idle" else None,
-        }
+    sleep = await get_sleep_timer(api, child_uid)
+    sleep_state = timer_state(sleep)
+    sleep_info: Dict[str, Optional[Any]] = {
+        "state": sleep_state,
+        "start_time": ms_to_local_iso(sleep.timerStartTime, tz) if sleep_state != "idle" else None,
+    }
 
-        feed = await get_nursing_timer(api, child_uid)
-        feed_state = timer_state(feed)
-        feed_info: Dict[str, Optional[Any]] = {"state": feed_state, "start_time": None,
-                                               "active_side": None,
-                                               "left_duration_minutes": None,
-                                               "right_duration_minutes": None}
-        if feed_state != "idle":
-            start = feed.feedStartTime or feed.timerStartTime
-            feed_info.update({
-                "start_time": timestamp_to_local_iso(start, tz) if start else None,
-                "active_side": next(
-                    (s for s in (feed.activeSide, feed.lastSide) if s in ("left", "right")), None
-                ),
-                "left_duration_minutes": int((feed.leftDuration or 0) // 60),
-                "right_duration_minutes": int((feed.rightDuration or 0) // 60),
-            })
+    feed = await get_nursing_timer(api, child_uid)
+    feed_state = timer_state(feed)
+    feed_info: Dict[str, Optional[Any]] = {"state": feed_state, "start_time": None,
+                                           "active_side": None,
+                                           "left_duration_minutes": None,
+                                           "right_duration_minutes": None}
+    if feed_state != "idle":
+        start = feed.feedStartTime or feed.timerStartTime
+        feed_info.update({
+            "start_time": timestamp_to_local_iso(start, tz) if start else None,
+            "active_side": next(
+                (s for s in (feed.activeSide, feed.lastSide) if s in ("left", "right")), None
+            ),
+            "left_duration_minutes": int((feed.leftDuration or 0) // 60),
+            "right_duration_minutes": int((feed.rightDuration or 0) // 60),
+        })
 
-        pump = await get_pump_timer(api, child_uid)
-        pump_state = timer_state(pump)
-        pump_info = {
-            "state": pump_state,
-            "start_time": ms_to_local_iso(pump.startTime, tz) if pump_state != "idle" else None,
-        }
+    pump = await get_pump_timer(api, child_uid)
+    pump_state = timer_state(pump)
+    pump_info = {
+        "state": pump_state,
+        "start_time": ms_to_local_iso(pump.startTime, tz) if pump_state != "idle" else None,
+    }
 
-        activity_info: Dict[str, Optional[Any]] = {"state": "idle", "activity": None, "start_time": None}
-        for mode, entry in (await get_activity_timers(api, child_uid)).items():
-            state = timer_state(entry)
-            if state != "idle":
-                activity_info = {
-                    "state": state,
-                    "activity": mode,
-                    "start_time": ms_to_local_iso(entry.startTime, tz),
-                }
-                break
+    activity_info: Dict[str, Optional[Any]] = {"state": "idle", "activity": None, "start_time": None}
+    for mode, entry in (await get_activity_timers(api, child_uid)).items():
+        state = timer_state(entry)
+        if state != "idle":
+            activity_info = {
+                "state": state,
+                "activity": mode,
+                "start_time": ms_to_local_iso(entry.startTime, tz),
+            }
+            break
 
-        return {
-            "sleep": sleep_info,
-            "feeding": feed_info,
-            "pump": pump_info,
-            "activity": activity_info,
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to get active timers: {str(e)}")
+    return {
+        "sleep": sleep_info,
+        "feeding": feed_info,
+        "pump": pump_info,
+        "activity": activity_info,
+    }
 
 
 def register_timer_tools(mcp):

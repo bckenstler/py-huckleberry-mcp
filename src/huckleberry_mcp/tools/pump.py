@@ -23,6 +23,7 @@ from ..utils import (
     timestamp_to_local_iso,
 )
 from .children import validate_child_uid
+from .errors import tool_errors
 from .timers import ensure_tracker_document, get_pump_timer, require_state, timer_state
 
 VOLUME_UNITS = ("oz", "ml")
@@ -51,6 +52,7 @@ def _side_amounts(left_amount, right_amount, total_amount):
     return float(left_amount or 0), float(right_amount or 0), None
 
 
+@tool_errors("log pumping session")
 async def log_pump(
     child_uid: str,
     start_time: Optional[str] = None,
@@ -88,45 +90,40 @@ async def log_pump(
         ValueError: If amounts are missing/conflicting/negative or units invalid
         Exception: When API fails
     """
-    try:
-        require_choice(units, VOLUME_UNITS, "units")
-        _validate_amounts(left_amount, right_amount, total_amount)
-        if duration_minutes is not None and duration_minutes < 0:
-            raise ValueError("duration_minutes must not be negative")
-        left, right, total = _side_amounts(left_amount, right_amount, total_amount)
+    require_choice(units, VOLUME_UNITS, "units")
+    _validate_amounts(left_amount, right_amount, total_amount)
+    if duration_minutes is not None and duration_minutes < 0:
+        raise ValueError("duration_minutes must not be negative")
+    left, right, total = _side_amounts(left_amount, right_amount, total_amount)
 
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        start_dt = resolve_time(start_time, tz)
-        await ensure_tracker_document(api, "pump", child_uid)
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    start_dt = resolve_time(start_time, tz)
+    await ensure_tracker_document(api, "pump", child_uid)
 
-        await api.log_pump(
-            child_uid,
-            start_time=start_dt,
-            duration=duration_minutes * 60 if duration_minutes is not None else None,
-            left_amount=left,
-            right_amount=right,
-            total_amount=total,
-            units=units,
-            notes=notes,
-        )
+    await api.log_pump(
+        child_uid,
+        start_time=start_dt,
+        duration=duration_minutes * 60 if duration_minutes is not None else None,
+        left_amount=left,
+        right_amount=right,
+        total_amount=total,
+        units=units,
+        notes=notes,
+    )
 
-        amount = total if total is not None else left + right
-        return {
-            "success": True,
-            "message": f"Logged pumping session ({amount}{units}) for child {child_uid}",
-            "total_amount": amount,
-            "units": units,
-            "start_time": timestamp_to_local_iso(start_dt.timestamp(), tz),
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to log pumping session: {str(e)}")
+    amount = total if total is not None else left + right
+    return {
+        "success": True,
+        "message": f"Logged pumping session ({amount}{units}) for child {child_uid}",
+        "total_amount": amount,
+        "units": units,
+        "start_time": timestamp_to_local_iso(start_dt.timestamp(), tz),
+    }
 
 
+@tool_errors("start pumping session")
 async def start_pump(child_uid: str, start_time: Optional[str] = None) -> Dict[str, Any]:
     """
     Start the pumping timer.
@@ -143,32 +140,27 @@ async def start_pump(child_uid: str, start_time: Optional[str] = None) -> Dict[s
         ValueError: If child_uid or start_time is invalid
         Exception: If a pump session is already active (and no start_time given), or API fails
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        start_dt = parse_iso_datetime(start_time, tz) if start_time else None
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    start_dt = parse_iso_datetime(start_time, tz) if start_time else None
 
-        state = timer_state(await get_pump_timer(api, child_uid))
-        if state != "idle" and start_dt is None:
-            raise Exception(f"A pumping session is already {state} for child {child_uid}")
+    state = timer_state(await get_pump_timer(api, child_uid))
+    if state != "idle" and start_dt is None:
+        raise Exception(f"A pumping session is already {state} for child {child_uid}")
 
-        await api.start_pump(child_uid, start_time=start_dt)
+    await api.start_pump(child_uid, start_time=start_dt)
 
-        effective = start_dt or resolve_time(None, tz)
-        verb = "start time adjusted" if state != "idle" else "started"
-        return {
-            "success": True,
-            "message": f"Pumping timer {verb} for child {child_uid}",
-            "timestamp": timestamp_to_local_iso(effective.timestamp(), tz),
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to start pumping session: {str(e)}")
+    effective = start_dt or resolve_time(None, tz)
+    verb = "start time adjusted" if state != "idle" else "started"
+    return {
+        "success": True,
+        "message": f"Pumping timer {verb} for child {child_uid}",
+        "timestamp": timestamp_to_local_iso(effective.timestamp(), tz),
+    }
 
 
+@tool_errors("pause pumping session")
 async def pause_pump(child_uid: str) -> Dict[str, Any]:
     """
     Pause the running pumping timer.
@@ -182,25 +174,20 @@ async def pause_pump(child_uid: str) -> Dict[str, Any]:
     Raises:
         Exception: If no running pump session exists, or API fails
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        require_state(await get_pump_timer(api, child_uid), ("running",), "pumping", "pause pumping")
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    require_state(await get_pump_timer(api, child_uid), ("running",), "pumping", "pause pumping")
 
-        await api.pause_pump(child_uid)
+    await api.pause_pump(child_uid)
 
-        return {
-            "success": True,
-            "message": f"Pumping timer paused for child {child_uid}",
-            "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to pause pumping session: {str(e)}")
+    return {
+        "success": True,
+        "message": f"Pumping timer paused for child {child_uid}",
+        "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
+    }
 
 
+@tool_errors("resume pumping session")
 async def resume_pump(child_uid: str) -> Dict[str, Any]:
     """
     Resume a paused pumping timer.
@@ -214,25 +201,20 @@ async def resume_pump(child_uid: str) -> Dict[str, Any]:
     Raises:
         Exception: If no paused pump session exists, or API fails
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        require_state(await get_pump_timer(api, child_uid), ("paused",), "pumping", "resume pumping")
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    require_state(await get_pump_timer(api, child_uid), ("paused",), "pumping", "resume pumping")
 
-        await api.resume_pump(child_uid)
+    await api.resume_pump(child_uid)
 
-        return {
-            "success": True,
-            "message": f"Pumping timer resumed for child {child_uid}",
-            "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to resume pumping session: {str(e)}")
+    return {
+        "success": True,
+        "message": f"Pumping timer resumed for child {child_uid}",
+        "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
+    }
 
 
+@tool_errors("complete pumping session")
 async def complete_pump(
     child_uid: str,
     left_amount: Optional[float] = None,
@@ -263,46 +245,41 @@ async def complete_pump(
         ValueError: If amounts are missing/conflicting/negative or units invalid
         Exception: If no active pump session exists, or API fails
     """
-    try:
-        if units is not None:
-            require_choice(units, VOLUME_UNITS, "units")
-        _validate_amounts(left_amount, right_amount, total_amount)
-        left, right, total = _side_amounts(left_amount, right_amount, total_amount)
+    if units is not None:
+        require_choice(units, VOLUME_UNITS, "units")
+    _validate_amounts(left_amount, right_amount, total_amount)
+    left, right, total = _side_amounts(left_amount, right_amount, total_amount)
 
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        end_dt = parse_iso_datetime(end_time, tz) if end_time else None
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    end_dt = parse_iso_datetime(end_time, tz) if end_time else None
 
-        timer = await get_pump_timer(api, child_uid)
-        require_state(timer, ("running", "paused"), "pumping", "complete pumping")
-        units = units or timer.units or "ml"
+    timer = await get_pump_timer(api, child_uid)
+    require_state(timer, ("running", "paused"), "pumping", "complete pumping")
+    units = units or timer.units or "ml"
 
-        await api.complete_pump(
-            child_uid,
-            end_time=end_dt,
-            left_amount=left,
-            right_amount=right,
-            total_amount=total,
-            units=units,
-            notes=notes,
-        )
+    await api.complete_pump(
+        child_uid,
+        end_time=end_dt,
+        left_amount=left,
+        right_amount=right,
+        total_amount=total,
+        units=units,
+        notes=notes,
+    )
 
-        amount = total if total is not None else left + right
-        return {
-            "success": True,
-            "message": f"Pumping session saved ({amount}{units}) for child {child_uid}",
-            "total_amount": amount,
-            "units": units,
-            "timestamp": resolve_time(None, tz).isoformat(),
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to complete pumping session: {str(e)}")
+    amount = total if total is not None else left + right
+    return {
+        "success": True,
+        "message": f"Pumping session saved ({amount}{units}) for child {child_uid}",
+        "total_amount": amount,
+        "units": units,
+        "timestamp": resolve_time(None, tz).isoformat(),
+    }
 
 
+@tool_errors("cancel pumping session")
 async def cancel_pump(child_uid: str) -> Dict[str, Any]:
     """
     Cancel and discard the active pumping timer.
@@ -316,25 +293,20 @@ async def cancel_pump(child_uid: str) -> Dict[str, Any]:
     Raises:
         Exception: If no active pump session exists, or API fails
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        require_state(await get_pump_timer(api, child_uid), ("running", "paused"), "pumping", "cancel pumping")
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    require_state(await get_pump_timer(api, child_uid), ("running", "paused"), "pumping", "cancel pumping")
 
-        await api.cancel_pump(child_uid)
+    await api.cancel_pump(child_uid)
 
-        return {
-            "success": True,
-            "message": f"Pumping timer cancelled for child {child_uid}",
-            "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to cancel pumping session: {str(e)}")
+    return {
+        "success": True,
+        "message": f"Pumping timer cancelled for child {child_uid}",
+        "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
+    }
 
 
+@tool_errors("get pump history")
 async def get_pump_history(
     child_uid: str,
     start_date: Optional[str] = None,
@@ -362,32 +334,26 @@ async def get_pump_history(
         ValueError: If a date is malformed
         Exception: When API fails
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=7)
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=7)
 
-        intervals = await api.list_pump_intervals(child_uid, range_start, range_end)
+    intervals = await api.list_pump_intervals(child_uid, range_start, range_end)
 
-        result = []
-        for interval in sorted(intervals, key=lambda i: float(i.start)):
-            per_side = interval.entryMode == "leftright"
-            result.append({
-                "start_time": timestamp_to_local_iso(interval.start, tz),
-                "duration_minutes": seconds_to_minutes(interval.duration),
-                "left_amount": interval.leftAmount if per_side else None,
-                "right_amount": interval.rightAmount if per_side else None,
-                "total_amount": float(interval.leftAmount or 0) + float(interval.rightAmount or 0),
-                "units": interval.units,
-                "notes": interval.notes,
-            })
-        return result
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to get pump history: {str(e)}")
+    result = []
+    for interval in sorted(intervals, key=lambda i: float(i.start)):
+        per_side = interval.entryMode == "leftright"
+        result.append({
+            "start_time": timestamp_to_local_iso(interval.start, tz),
+            "duration_minutes": seconds_to_minutes(interval.duration),
+            "left_amount": interval.leftAmount if per_side else None,
+            "right_amount": interval.rightAmount if per_side else None,
+            "total_amount": float(interval.leftAmount or 0) + float(interval.rightAmount or 0),
+            "units": interval.units,
+            "notes": interval.notes,
+        })
+    return result
 
 
 def register_pump_tools(mcp):

@@ -34,6 +34,7 @@ from ..utils import (
     timestamp_to_local_iso,
 )
 from .children import validate_child_uid
+from .errors import tool_errors
 from .timers import get_nursing_timer, require_state, timer_state
 
 BOTTLE_TYPES = typing.get_args(BottleType)
@@ -42,6 +43,7 @@ SIDES = ("left", "right")
 SOLIDS_REACTIONS = typing.get_args(SolidsReaction)
 
 
+@tool_errors("log bottle feeding")
 async def log_bottle_feeding(
     child_uid: str,
     amount: float,
@@ -79,41 +81,36 @@ async def log_bottle_feeding(
         ValueError: If bottle_type or units are invalid, or amount is not positive
         Exception: When API fails
     """
-    try:
-        require_choice(bottle_type, BOTTLE_TYPES, "bottle_type")
-        require_choice(units, VOLUME_UNITS, "units")
-        if amount <= 0:
-            raise ValueError("Amount must be a positive number")
+    require_choice(bottle_type, BOTTLE_TYPES, "bottle_type")
+    require_choice(units, VOLUME_UNITS, "units")
+    if amount <= 0:
+        raise ValueError("Amount must be a positive number")
 
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        feed_dt = resolve_time(timestamp, tz)
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    feed_dt = resolve_time(timestamp, tz)
 
-        await api.log_bottle(
-            child_uid,
-            start_time=feed_dt,
-            amount=float(amount),
-            bottle_type=bottle_type,
-            units=units,
-            notes=notes,
-        )
+    await api.log_bottle(
+        child_uid,
+        start_time=feed_dt,
+        amount=float(amount),
+        bottle_type=bottle_type,
+        units=units,
+        notes=notes,
+    )
 
-        return {
-            "success": True,
-            "message": f"Bottle feeding logged: {amount}{units} of {bottle_type} for child {child_uid}",
-            "amount": amount,
-            "units": units,
-            "bottle_type": bottle_type,
-            "timestamp": timestamp_to_local_iso(feed_dt.timestamp(), tz),
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to log bottle feeding: {str(e)}")
+    return {
+        "success": True,
+        "message": f"Bottle feeding logged: {amount}{units} of {bottle_type} for child {child_uid}",
+        "amount": amount,
+        "units": units,
+        "bottle_type": bottle_type,
+        "timestamp": timestamp_to_local_iso(feed_dt.timestamp(), tz),
+    }
 
 
+@tool_errors("log breastfeeding")
 async def log_breastfeeding(
     child_uid: str,
     start_time: str,
@@ -154,68 +151,63 @@ async def log_breastfeeding(
         ValueError: If invalid combination of parameters provided (e.g., both end_time and durations)
         Exception: When API fails
     """
-    try:
-        if last_side is not None:
-            require_choice(last_side, SIDES, "last_side")
+    if last_side is not None:
+        require_choice(last_side, SIDES, "last_side")
 
-        tz = get_user_timezone()
-        start_dt = parse_iso_datetime(start_time, tz)
+    tz = get_user_timezone()
+    start_dt = parse_iso_datetime(start_time, tz)
 
-        if end_time is not None:
-            if left_duration_minutes is not None or right_duration_minutes is not None:
-                raise ValueError("When using end_time, do not specify left_duration_minutes or right_duration_minutes")
-            if last_side is None:
-                raise ValueError("When using end_time, last_side is required to determine which breast to assign duration to")
+    if end_time is not None:
+        if left_duration_minutes is not None or right_duration_minutes is not None:
+            raise ValueError("When using end_time, do not specify left_duration_minutes or right_duration_minutes")
+        if last_side is None:
+            raise ValueError("When using end_time, last_side is required to determine which breast to assign duration to")
 
-            end_dt = parse_iso_datetime(end_time, tz)
-            total_sec = (end_dt - start_dt).total_seconds()
-            if total_sec <= 0:
-                raise ValueError("end_time must be after start_time")
-            left_sec = total_sec if last_side == "left" else 0.0
-            right_sec = total_sec if last_side == "right" else 0.0
-        else:
-            if left_duration_minutes is None and right_duration_minutes is None:
-                raise ValueError("Must provide either end_time OR at least one of left_duration_minutes/right_duration_minutes")
+        end_dt = parse_iso_datetime(end_time, tz)
+        total_sec = (end_dt - start_dt).total_seconds()
+        if total_sec <= 0:
+            raise ValueError("end_time must be after start_time")
+        left_sec = total_sec if last_side == "left" else 0.0
+        right_sec = total_sec if last_side == "right" else 0.0
+    else:
+        if left_duration_minutes is None and right_duration_minutes is None:
+            raise ValueError("Must provide either end_time OR at least one of left_duration_minutes/right_duration_minutes")
 
-            left_sec = float(left_duration_minutes or 0) * 60
-            right_sec = float(right_duration_minutes or 0) * 60
-            if left_sec < 0 or right_sec < 0:
-                raise ValueError("Durations must not be negative")
-            if left_sec + right_sec <= 0:
-                raise ValueError("Total duration must be positive")
-            if last_side is None:
-                last_side = "right" if right_sec >= left_sec else "left"
-            end_dt = start_dt + timedelta(seconds=left_sec + right_sec)
+        left_sec = float(left_duration_minutes or 0) * 60
+        right_sec = float(right_duration_minutes or 0) * 60
+        if left_sec < 0 or right_sec < 0:
+            raise ValueError("Durations must not be negative")
+        if left_sec + right_sec <= 0:
+            raise ValueError("Total duration must be positive")
+        if last_side is None:
+            last_side = "right" if right_sec >= left_sec else "left"
+        end_dt = start_dt + timedelta(seconds=left_sec + right_sec)
 
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
 
-        await api.log_nursing(
-            child_uid,
-            start_time=start_dt,
-            end_time=end_dt,
-            side=last_side,
-            left_duration=left_sec,
-            right_duration=right_sec,
-            notes=notes,
-        )
+    await api.log_nursing(
+        child_uid,
+        start_time=start_dt,
+        end_time=end_dt,
+        side=last_side,
+        left_duration=left_sec,
+        right_duration=right_sec,
+        notes=notes,
+    )
 
-        return {
-            "success": True,
-            "message": f"Breastfeeding logged for child {child_uid}",
-            "start_time": timestamp_to_local_iso(start_dt.timestamp(), tz),
-            "left_duration_minutes": seconds_to_minutes(left_sec),
-            "right_duration_minutes": seconds_to_minutes(right_sec),
-            "total_duration_minutes": seconds_to_minutes(left_sec + right_sec),
-            "last_side": last_side,
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to log breastfeeding: {str(e)}")
+    return {
+        "success": True,
+        "message": f"Breastfeeding logged for child {child_uid}",
+        "start_time": timestamp_to_local_iso(start_dt.timestamp(), tz),
+        "left_duration_minutes": seconds_to_minutes(left_sec),
+        "right_duration_minutes": seconds_to_minutes(right_sec),
+        "total_duration_minutes": seconds_to_minutes(left_sec + right_sec),
+        "last_side": last_side,
+    }
 
 
+@tool_errors("start breastfeeding session")
 async def start_breastfeeding(
     child_uid: str,
     side: str,
@@ -244,34 +236,29 @@ async def start_breastfeeding(
         ValueError: If side is not "left" or "right", or child_uid is invalid
         Exception: If a feeding session is already active (and no start_time given), or API fails
     """
-    try:
-        side = require_choice(side.lower(), SIDES, "side")
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        start_dt = parse_iso_datetime(start_time, tz) if start_time else None
+    side = require_choice(side.lower(), SIDES, "side")
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    start_dt = parse_iso_datetime(start_time, tz) if start_time else None
 
-        state = timer_state(await get_nursing_timer(api, child_uid))
-        if state != "idle" and start_dt is None:
-            raise Exception(f"A feeding session is already {state} for child {child_uid}")
+    state = timer_state(await get_nursing_timer(api, child_uid))
+    if state != "idle" and start_dt is None:
+        raise Exception(f"A feeding session is already {state} for child {child_uid}")
 
-        await api.start_nursing(child_uid, side=side, start_time=start_dt)
+    await api.start_nursing(child_uid, side=side, start_time=start_dt)
 
-        effective = start_dt or resolve_time(None, tz)
-        verb = "start time adjusted" if state != "idle" else f"started on {side} side"
-        return {
-            "success": True,
-            "message": f"Breastfeeding {verb} for child {child_uid}",
-            "side": side,
-            "timestamp": timestamp_to_local_iso(effective.timestamp(), tz),
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to start breastfeeding session: {str(e)}")
+    effective = start_dt or resolve_time(None, tz)
+    verb = "start time adjusted" if state != "idle" else f"started on {side} side"
+    return {
+        "success": True,
+        "message": f"Breastfeeding {verb} for child {child_uid}",
+        "side": side,
+        "timestamp": timestamp_to_local_iso(effective.timestamp(), tz),
+    }
 
 
+@tool_errors("pause feeding session")
 async def pause_feeding(child_uid: str) -> Dict[str, Any]:
     """
     Pause an active feeding tracking session.
@@ -292,25 +279,20 @@ async def pause_feeding(child_uid: str) -> Dict[str, Any]:
     Precondition:
         A feeding session must be active and running (started via start_breastfeeding, not paused).
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        require_state(await get_nursing_timer(api, child_uid), ("running",), "feeding", "pause feeding")
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    require_state(await get_nursing_timer(api, child_uid), ("running",), "feeding", "pause feeding")
 
-        await api.pause_nursing(child_uid)
+    await api.pause_nursing(child_uid)
 
-        return {
-            "success": True,
-            "message": f"Feeding tracking paused for child {child_uid}",
-            "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to pause feeding session: {str(e)}")
+    return {
+        "success": True,
+        "message": f"Feeding tracking paused for child {child_uid}",
+        "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
+    }
 
 
+@tool_errors("resume feeding session")
 async def resume_feeding(child_uid: str, side: Optional[str] = None) -> Dict[str, Any]:
     """
     Resume a paused feeding tracking session.
@@ -332,27 +314,22 @@ async def resume_feeding(child_uid: str, side: Optional[str] = None) -> Dict[str
     Precondition:
         A feeding session must be paused (via pause_feeding).
     """
-    try:
-        if side is not None:
-            side = require_choice(side.lower(), SIDES, "side")
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        require_state(await get_nursing_timer(api, child_uid), ("paused",), "feeding", "resume feeding")
+    if side is not None:
+        side = require_choice(side.lower(), SIDES, "side")
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    require_state(await get_nursing_timer(api, child_uid), ("paused",), "feeding", "resume feeding")
 
-        await api.resume_nursing(child_uid, side=side)
+    await api.resume_nursing(child_uid, side=side)
 
-        return {
-            "success": True,
-            "message": f"Feeding tracking resumed for child {child_uid}",
-            "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to resume feeding session: {str(e)}")
+    return {
+        "success": True,
+        "message": f"Feeding tracking resumed for child {child_uid}",
+        "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
+    }
 
 
+@tool_errors("switch feeding side")
 async def switch_feeding_side(child_uid: str) -> Dict[str, Any]:
     """
     Switch between left and right breast during breastfeeding.
@@ -377,34 +354,29 @@ async def switch_feeding_side(child_uid: str) -> Dict[str, Any]:
     Precondition:
         A feeding session must be active (running or paused).
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        timer = await get_nursing_timer(api, child_uid)
-        require_state(timer, ("running", "paused"), "feeding", "switch feeding side")
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    timer = await get_nursing_timer(api, child_uid)
+    require_state(timer, ("running", "paused"), "feeding", "switch feeding side")
 
-        current = timer.activeSide or timer.lastSide or "left"
-        new_side = "right" if current == "left" else "left"
-        was_paused = timer.paused
+    current = timer.activeSide or timer.lastSide or "left"
+    new_side = "right" if current == "left" else "left"
+    was_paused = timer.paused
 
-        await api.switch_nursing_side(child_uid)
-        if was_paused:
-            # The library always resumes on switch; keep the session paused as requested.
-            await api.pause_nursing(child_uid)
+    await api.switch_nursing_side(child_uid)
+    if was_paused:
+        # The library always resumes on switch; keep the session paused as requested.
+        await api.pause_nursing(child_uid)
 
-        return {
-            "success": True,
-            "message": f"Switched feeding side to {new_side}" + (" (still paused)" if was_paused else ""),
-            "side": new_side,
-            "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to switch feeding side: {str(e)}")
+    return {
+        "success": True,
+        "message": f"Switched feeding side to {new_side}" + (" (still paused)" if was_paused else ""),
+        "side": new_side,
+        "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
+    }
 
 
+@tool_errors("complete feeding session")
 async def complete_feeding(
     child_uid: str,
     start_time: Optional[str] = None,
@@ -433,33 +405,28 @@ async def complete_feeding(
     Precondition:
         A feeding session must be active (running or paused).
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        start_dt = parse_iso_datetime(start_time, tz) if start_time else None
-        end_dt = parse_iso_datetime(end_time, tz) if end_time else None
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    start_dt = parse_iso_datetime(start_time, tz) if start_time else None
+    end_dt = parse_iso_datetime(end_time, tz) if end_time else None
 
-        timer = await get_nursing_timer(api, child_uid)
-        require_state(timer, ("running", "paused"), "feeding", "complete feeding")
-        if not timer.timerStartTime:
-            # The library would silently skip saving such a session
-            raise Exception("The active feeding session has no recorded start time; cancel it and log it with log_breastfeeding")
+    timer = await get_nursing_timer(api, child_uid)
+    require_state(timer, ("running", "paused"), "feeding", "complete feeding")
+    if not timer.timerStartTime:
+        # The library would silently skip saving such a session
+        raise Exception("The active feeding session has no recorded start time; cancel it and log it with log_breastfeeding")
 
-        await api.complete_nursing(child_uid, start_time=start_dt, end_time=end_dt)
+    await api.complete_nursing(child_uid, start_time=start_dt, end_time=end_dt)
 
-        return {
-            "success": True,
-            "message": f"Feeding tracking completed and saved for child {child_uid}",
-            "timestamp": resolve_time(None, tz).isoformat(),
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to complete feeding session: {str(e)}")
+    return {
+        "success": True,
+        "message": f"Feeding tracking completed and saved for child {child_uid}",
+        "timestamp": resolve_time(None, tz).isoformat(),
+    }
 
 
+@tool_errors("cancel feeding session")
 async def cancel_feeding(child_uid: str) -> Dict[str, Any]:
     """
     Cancel and discard a feeding tracking session.
@@ -482,25 +449,20 @@ async def cancel_feeding(child_uid: str) -> Dict[str, Any]:
     Precondition:
         A feeding session must be active (running or paused).
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        require_state(await get_nursing_timer(api, child_uid), ("running", "paused"), "feeding", "cancel feeding")
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    require_state(await get_nursing_timer(api, child_uid), ("running", "paused"), "feeding", "cancel feeding")
 
-        await api.cancel_nursing(child_uid)
+    await api.cancel_nursing(child_uid)
 
-        return {
-            "success": True,
-            "message": f"Feeding tracking cancelled for child {child_uid}",
-            "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to cancel feeding session: {str(e)}")
+    return {
+        "success": True,
+        "message": f"Feeding tracking cancelled for child {child_uid}",
+        "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
+    }
 
 
+@tool_errors("get feeding history")
 async def get_feeding_history(
     child_uid: str,
     start_date: Optional[str] = None,
@@ -531,48 +493,42 @@ async def get_feeding_history(
         ValueError: If a date is malformed
         Exception: When API fails
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=7)
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=7)
 
-        intervals = await api.list_feed_intervals(child_uid, range_start, range_end)
+    intervals = await api.list_feed_intervals(child_uid, range_start, range_end)
 
-        result = []
-        for interval in sorted(intervals, key=lambda i: float(i.start)):
-            entry: Dict[str, Any] = {
-                "mode": interval.mode,
-                "start_time": timestamp_to_local_iso(interval.start, tz),
-                "notes": interval.notes,
-                "left_duration_minutes": None,
-                "right_duration_minutes": None,
-            }
-            if interval.mode == "breast":
-                entry.update({
-                    "left_duration_minutes": seconds_to_minutes(interval.leftDuration),
-                    "right_duration_minutes": seconds_to_minutes(interval.rightDuration),
-                    "last_side": interval.lastSide,
-                })
-            elif interval.mode == "bottle":
-                entry.update({
-                    "amount": interval.amount,
-                    "units": interval.units,
-                    "bottle_type": interval.bottleType,
-                })
-            elif interval.mode == "solids":
-                entry.update({
-                    "foods": sorted(food.created_name for food in (interval.foods or {}).values()),
-                    "reactions": sorted(r for r, on in (interval.reactions or {}).items() if on),
-                })
-            result.append(entry)
+    result = []
+    for interval in sorted(intervals, key=lambda i: float(i.start)):
+        entry: Dict[str, Any] = {
+            "mode": interval.mode,
+            "start_time": timestamp_to_local_iso(interval.start, tz),
+            "notes": interval.notes,
+            "left_duration_minutes": None,
+            "right_duration_minutes": None,
+        }
+        if interval.mode == "breast":
+            entry.update({
+                "left_duration_minutes": seconds_to_minutes(interval.leftDuration),
+                "right_duration_minutes": seconds_to_minutes(interval.rightDuration),
+                "last_side": interval.lastSide,
+            })
+        elif interval.mode == "bottle":
+            entry.update({
+                "amount": interval.amount,
+                "units": interval.units,
+                "bottle_type": interval.bottleType,
+            })
+        elif interval.mode == "solids":
+            entry.update({
+                "foods": sorted(food.created_name for food in (interval.foods or {}).values()),
+                "reactions": sorted(r for r, on in (interval.reactions or {}).items() if on),
+            })
+        result.append(entry)
 
-        return result
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to get feeding history: {str(e)}")
+    return result
 
 
 def _match_food(name: str, custom_foods: list, curated_foods: list):
@@ -590,6 +546,7 @@ def _match_food(name: str, custom_foods: list, curated_foods: list):
     return None
 
 
+@tool_errors("search solid foods")
 async def search_solid_foods(child_uid: str, query: str, limit: int = 20) -> List[Dict[str, Any]]:
     """
     Search the solid foods catalog (Huckleberry's curated foods plus the child's custom foods).
@@ -612,35 +569,30 @@ async def search_solid_foods(child_uid: str, query: str, limit: int = 20) -> Lis
         ValueError: If child_uid is invalid or query is empty
         Exception: When API fails
     """
-    try:
-        key = query.strip().casefold()
-        if not key:
-            raise ValueError("query must not be empty")
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
+    key = query.strip().casefold()
+    if not key:
+        raise ValueError("query must not be empty")
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
 
-        results: List[Dict[str, Any]] = []
-        for food in await api.list_solids_custom_foods(child_uid):
-            if key in food.name.casefold():
-                results.append({"name": food.name, "source": "custom",
-                                "is_common_allergen": None, "recommended_age_to_start": None})
-        for food in await api.list_solids_curated_foods():
-            names = [food.name, *(food.aka or [])]
-            if any(key in n.casefold() for n in names):
-                results.append({
-                    "name": food.name,
-                    "source": "curated",
-                    "is_common_allergen": food.is_common_allergen,
-                    "recommended_age_to_start": food.recommended_age_to_start,
-                })
-        return results[: max(limit, 1)]
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to search solid foods: {str(e)}")
+    results: List[Dict[str, Any]] = []
+    for food in await api.list_solids_custom_foods(child_uid):
+        if key in food.name.casefold():
+            results.append({"name": food.name, "source": "custom",
+                            "is_common_allergen": None, "recommended_age_to_start": None})
+    for food in await api.list_solids_curated_foods():
+        names = [food.name, *(food.aka or [])]
+        if any(key in n.casefold() for n in names):
+            results.append({
+                "name": food.name,
+                "source": "curated",
+                "is_common_allergen": food.is_common_allergen,
+                "recommended_age_to_start": food.recommended_age_to_start,
+            })
+    return results[: max(limit, 1)]
 
 
+@tool_errors("log solids")
 async def log_solids(
     child_uid: str,
     foods: List[str],
@@ -680,68 +632,62 @@ async def log_solids(
                     (and create_missing_foods is False)
         Exception: When API fails
     """
-    try:
-        names = [f.strip() for f in foods if f and f.strip()]
-        if not names:
-            raise ValueError("At least one food is required")
-        if reaction is not None:
-            reaction = require_choice(reaction.upper(), SOLIDS_REACTIONS, "reaction")
-        amount = (amount or "").strip() or "medium"
+    names = [f.strip() for f in foods if f and f.strip()]
+    if not names:
+        raise ValueError("At least one food is required")
+    if reaction is not None:
+        reaction = require_choice(reaction.upper(), SOLIDS_REACTIONS, "reaction")
+    amount = (amount or "").strip() or "medium"
 
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        meal_dt = resolve_time(timestamp, tz)
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    meal_dt = resolve_time(timestamp, tz)
 
-        custom_foods = await api.list_solids_custom_foods(child_uid)
-        curated_foods = await api.list_solids_curated_foods()
+    custom_foods = await api.list_solids_custom_foods(child_uid)
+    curated_foods = await api.list_solids_curated_foods()
 
-        references: List[SolidsFoodReference] = []
-        created: List[str] = []
-        missing: List[str] = []
-        seen_ids: set[str] = set()
-        for name in names:
-            food = _match_food(name, custom_foods, curated_foods)
-            if food is None:
-                if not create_missing_foods:
-                    missing.append(name)
-                    continue
-                food = await api.create_solids_custom_food(child_uid, name)
-                custom_foods.append(food)
-                created.append(food.name)
-            if food.id in seen_ids:
+    references: List[SolidsFoodReference] = []
+    created: List[str] = []
+    missing: List[str] = []
+    seen_ids: set[str] = set()
+    for name in names:
+        food = _match_food(name, custom_foods, curated_foods)
+        if food is None:
+            if not create_missing_foods:
+                missing.append(name)
                 continue
-            seen_ids.add(food.id)
-            references.append(
-                SolidsFoodReference(id=food.id, source=food.source, name=food.name, amount=amount)
-            )
-
-        if missing:
-            raise ValueError(
-                f"Unknown food(s): {', '.join(missing)}. Use search_solid_foods to find "
-                "catalog names, or set create_missing_foods=True to add them as custom foods."
-            )
-
-        await api.log_solids(
-            child_uid,
-            start_time=meal_dt,
-            foods=references,
-            notes=notes or "",
-            reaction=reaction,
+            food = await api.create_solids_custom_food(child_uid, name)
+            custom_foods.append(food)
+            created.append(food.name)
+        if food.id in seen_ids:
+            continue
+        seen_ids.add(food.id)
+        references.append(
+            SolidsFoodReference(id=food.id, source=food.source, name=food.name, amount=amount)
         )
 
-        return {
-            "success": True,
-            "message": f"Solids logged ({', '.join(r.name for r in references)}) for child {child_uid}",
-            "foods": [{"name": r.name, "source": r.source} for r in references],
-            "created_foods": created,
-            "timestamp": timestamp_to_local_iso(meal_dt.timestamp(), tz),
-        }
+    if missing:
+        raise ValueError(
+            f"Unknown food(s): {', '.join(missing)}. Use search_solid_foods to find "
+            "catalog names, or set create_missing_foods=True to add them as custom foods."
+        )
 
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to log solids: {str(e)}")
+    await api.log_solids(
+        child_uid,
+        start_time=meal_dt,
+        foods=references,
+        notes=notes or "",
+        reaction=reaction,
+    )
+
+    return {
+        "success": True,
+        "message": f"Solids logged ({', '.join(r.name for r in references)}) for child {child_uid}",
+        "foods": [{"name": r.name, "source": r.source} for r in references],
+        "created_foods": created,
+        "timestamp": timestamp_to_local_iso(meal_dt.timestamp(), tz),
+    }
 
 
 def register_feeding_tools(mcp):

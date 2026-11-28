@@ -8,6 +8,7 @@ from huckleberry_api.firebase_types import DiaperMode, PooColor, PooConsistency,
 from ..auth import get_authenticated_api, get_user_timezone
 from ..utils import require_choice, resolve_date_range, resolve_time, timestamp_to_local_iso
 from .children import validate_child_uid
+from .errors import tool_errors
 
 DIAPER_MODES = typing.get_args(DiaperMode)
 AMOUNTS = ("little", "medium", "big")
@@ -43,6 +44,7 @@ def _quantity_name(value) -> Optional[str]:
     return _QUANTITY_NAMES.get(float(value))
 
 
+@tool_errors("log diaper change")
 async def log_diaper(
     child_uid: str,
     mode: str = "both",
@@ -81,47 +83,42 @@ async def log_diaper(
         ValueError: If mode, color, consistency, or amount values are invalid
         Exception: When API fails
     """
-    try:
-        _validate_event_fields(mode, pee_amount, poo_amount, color, consistency)
+    _validate_event_fields(mode, pee_amount, poo_amount, color, consistency)
 
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        change_dt = resolve_time(timestamp, tz)
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    change_dt = resolve_time(timestamp, tz)
 
-        await api.log_diaper(
-            child_uid,
-            start_time=change_dt,
-            mode=mode,
-            pee_amount=pee_amount or None,
-            poo_amount=poo_amount or None,
-            color=color or None,
-            consistency=consistency or None,
-            diaper_rash=diaper_rash,
-            notes=notes or None,
-        )
+    await api.log_diaper(
+        child_uid,
+        start_time=change_dt,
+        mode=mode,
+        pee_amount=pee_amount or None,
+        poo_amount=poo_amount or None,
+        color=color or None,
+        consistency=consistency or None,
+        diaper_rash=diaper_rash,
+        notes=notes or None,
+    )
 
-        message_parts = [f"Logged diaper change ({mode})"]
-        if color:
-            message_parts.append(f"color: {color}")
-        if consistency:
-            message_parts.append(f"consistency: {consistency}")
+    message_parts = [f"Logged diaper change ({mode})"]
+    if color:
+        message_parts.append(f"color: {color}")
+    if consistency:
+        message_parts.append(f"consistency: {consistency}")
 
-        return {
-            "success": True,
-            "message": f"{', '.join(message_parts)} for child {child_uid}",
-            "mode": mode,
-            "color": color,
-            "consistency": consistency,
-            "timestamp": timestamp_to_local_iso(change_dt.timestamp(), tz),
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to log diaper change: {str(e)}")
+    return {
+        "success": True,
+        "message": f"{', '.join(message_parts)} for child {child_uid}",
+        "mode": mode,
+        "color": color,
+        "consistency": consistency,
+        "timestamp": timestamp_to_local_iso(change_dt.timestamp(), tz),
+    }
 
 
+@tool_errors("log potty event")
 async def log_potty(
     child_uid: str,
     how_it_happened: str,
@@ -159,41 +156,36 @@ async def log_potty(
         ValueError: If any value is invalid
         Exception: When API fails
     """
-    try:
-        require_choice(how_it_happened, POTTY_RESULTS, "how_it_happened")
-        _validate_event_fields(mode, pee_amount, poo_amount, color, consistency)
+    require_choice(how_it_happened, POTTY_RESULTS, "how_it_happened")
+    _validate_event_fields(mode, pee_amount, poo_amount, color, consistency)
 
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        event_dt = resolve_time(timestamp, tz)
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    event_dt = resolve_time(timestamp, tz)
 
-        await api.log_potty(
-            child_uid,
-            start_time=event_dt,
-            mode=mode,
-            how_it_happened=how_it_happened,
-            pee_amount=pee_amount or None,
-            poo_amount=poo_amount or None,
-            color=color or None,
-            consistency=consistency or None,
-            notes=notes or None,
-        )
+    await api.log_potty(
+        child_uid,
+        start_time=event_dt,
+        mode=mode,
+        how_it_happened=how_it_happened,
+        pee_amount=pee_amount or None,
+        poo_amount=poo_amount or None,
+        color=color or None,
+        consistency=consistency or None,
+        notes=notes or None,
+    )
 
-        return {
-            "success": True,
-            "message": f"Logged potty event ({mode}, {how_it_happened}) for child {child_uid}",
-            "mode": mode,
-            "how_it_happened": how_it_happened,
-            "timestamp": timestamp_to_local_iso(event_dt.timestamp(), tz),
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to log potty event: {str(e)}")
+    return {
+        "success": True,
+        "message": f"Logged potty event ({mode}, {how_it_happened}) for child {child_uid}",
+        "mode": mode,
+        "how_it_happened": how_it_happened,
+        "timestamp": timestamp_to_local_iso(event_dt.timestamp(), tz),
+    }
 
 
+@tool_errors("get diaper history")
 async def get_diaper_history(
     child_uid: str,
     start_date: Optional[str] = None,
@@ -224,36 +216,30 @@ async def get_diaper_history(
         ValueError: If a date is malformed
         Exception: When API fails
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=7)
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=7)
 
-        intervals = await api.list_diaper_intervals(child_uid, range_start, range_end)
+    intervals = await api.list_diaper_intervals(child_uid, range_start, range_end)
 
-        result = []
-        for interval in sorted(intervals, key=lambda i: float(i.start)):
-            quantity = interval.quantity
-            result.append({
-                "timestamp": timestamp_to_local_iso(interval.start, tz),
-                "mode": interval.mode,
-                "is_potty": bool(interval.isPotty),
-                "how_it_happened": interval.howItHappened,
-                "pee_amount": _quantity_name(quantity.pee) if quantity else None,
-                "poo_amount": _quantity_name(quantity.poo) if quantity else None,
-                "color": interval.color,
-                "consistency": interval.consistency,
-                "diaper_rash": bool(interval.diaperRash),
-                "notes": interval.notes,
-            })
+    result = []
+    for interval in sorted(intervals, key=lambda i: float(i.start)):
+        quantity = interval.quantity
+        result.append({
+            "timestamp": timestamp_to_local_iso(interval.start, tz),
+            "mode": interval.mode,
+            "is_potty": bool(interval.isPotty),
+            "how_it_happened": interval.howItHappened,
+            "pee_amount": _quantity_name(quantity.pee) if quantity else None,
+            "poo_amount": _quantity_name(quantity.poo) if quantity else None,
+            "color": interval.color,
+            "consistency": interval.consistency,
+            "diaper_rash": bool(interval.diaperRash),
+            "notes": interval.notes,
+        })
 
-        return result
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to get diaper history: {str(e)}")
+    return result
 
 
 def register_diaper_tools(mcp):

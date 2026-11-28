@@ -1,16 +1,15 @@
 """Growth tracking tools for Huckleberry MCP server."""
 
 from typing import Any, Dict, List, Optional
-
-from pydantic import ValidationError
-
 from ..auth import get_authenticated_api, get_user_timezone
 from ..utils import require_choice, resolve_date_range, resolve_time, timestamp_to_local_iso
 from .children import validate_child_uid
+from .errors import tool_errors
 from .timers import ensure_tracker_document
-from .legacy import REPAIR_HINT, has_legacy_last_growth, health_error_message
+from .legacy import REPAIR_HINT, has_legacy_last_growth
 
 
+@tool_errors("log growth measurements", health=True)
 async def log_growth(
     child_uid: str,
     weight: Optional[float] = None,
@@ -46,60 +45,52 @@ async def log_growth(
         ValueError: If units is invalid, no measurements provided, or a measurement is not positive
         Exception: When API fails
     """
-    try:
-        require_choice(units, ("imperial", "metric"), "units")
+    require_choice(units, ("imperial", "metric"), "units")
 
-        provided = {k: v for k, v in (("weight", weight), ("height", height), ("head", head)) if v is not None}
-        if not provided:
-            raise ValueError(
-                "At least one measurement (weight, height, or head) must be provided."
-            )
-        for name, value in provided.items():
-            if value <= 0:
-                raise ValueError(f"{name} must be a positive number")
-
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        measured_dt = resolve_time(timestamp, tz)
-        await ensure_tracker_document(api, "health", child_uid)
-
-        await api.log_growth(
-            child_uid,
-            start_time=measured_dt,
-            weight=weight,
-            height=height,
-            head=head,
-            units=units,
+    provided = {k: v for k, v in (("weight", weight), ("height", height), ("head", head)) if v is not None}
+    if not provided:
+        raise ValueError(
+            "At least one measurement (weight, height, or head) must be provided."
         )
+    for name, value in provided.items():
+        if value <= 0:
+            raise ValueError(f"{name} must be a positive number")
 
-        measurements = []
-        if weight is not None:
-            measurements.append(f"weight: {weight}{'lbs' if units == 'imperial' else 'kg'}")
-        if height is not None:
-            measurements.append(f"height: {height}{'in' if units == 'imperial' else 'cm'}")
-        if head is not None:
-            measurements.append(f"head: {head}{'in' if units == 'imperial' else 'cm'}")
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    measured_dt = resolve_time(timestamp, tz)
+    await ensure_tracker_document(api, "health", child_uid)
 
-        return {
-            "success": True,
-            "message": f"Logged growth measurements ({', '.join(measurements)}) for child {child_uid}",
-            "weight": weight,
-            "height": height,
-            "head": head,
-            "units": units,
-            "timestamp": timestamp_to_local_iso(measured_dt.timestamp(), tz),
-        }
+    await api.log_growth(
+        child_uid,
+        start_time=measured_dt,
+        weight=weight,
+        height=height,
+        head=head,
+        units=units,
+    )
 
-    except ValidationError as e:
-        # Raised by huckleberry-api when stored data doesn't match its schema
-        raise Exception(f"Failed to log growth measurements: {await health_error_message(child_uid, e)}")
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to log growth measurements: {await health_error_message(child_uid, e)}")
+    measurements = []
+    if weight is not None:
+        measurements.append(f"weight: {weight}{'lbs' if units == 'imperial' else 'kg'}")
+    if height is not None:
+        measurements.append(f"height: {height}{'in' if units == 'imperial' else 'cm'}")
+    if head is not None:
+        measurements.append(f"head: {head}{'in' if units == 'imperial' else 'cm'}")
+
+    return {
+        "success": True,
+        "message": f"Logged growth measurements ({', '.join(measurements)}) for child {child_uid}",
+        "weight": weight,
+        "height": height,
+        "head": head,
+        "units": units,
+        "timestamp": timestamp_to_local_iso(measured_dt.timestamp(), tz),
+    }
 
 
+@tool_errors("get latest growth")
 async def get_latest_growth(child_uid: str) -> Dict[str, Any]:
     """
     Get the latest growth measurements for a child.
@@ -123,35 +114,30 @@ async def get_latest_growth(child_uid: str) -> Dict[str, Any]:
     Raises:
         Exception: When API fails
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
 
-        growth = await api.get_latest_growth(child_uid)
+    growth = await api.get_latest_growth(child_uid)
 
-        if growth is None and await has_legacy_last_growth(api, child_uid):
-            raise Exception("Latest growth entry uses legacy unit codes." + REPAIR_HINT)
-        if growth is None or (growth.weight is None and growth.height is None and growth.head is None):
-            return {
-                "message": "No growth measurements found for this child"
-            }
-
+    if growth is None and await has_legacy_last_growth(api, child_uid):
+        raise Exception("Latest growth entry uses legacy unit codes." + REPAIR_HINT)
+    if growth is None or (growth.weight is None and growth.height is None and growth.head is None):
         return {
-            "weight": growth.weight,
-            "height": growth.height,
-            "head": growth.head,
-            "weight_units": growth.weightUnits,
-            "height_units": growth.heightUnits,
-            "head_units": growth.headUnits,
-            "timestamp": timestamp_to_local_iso(growth.start, get_user_timezone()),
+            "message": "No growth measurements found for this child"
         }
 
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to get latest growth: {str(e)}")
+    return {
+        "weight": growth.weight,
+        "height": growth.height,
+        "head": growth.head,
+        "weight_units": growth.weightUnits,
+        "height_units": growth.heightUnits,
+        "head_units": growth.headUnits,
+        "timestamp": timestamp_to_local_iso(growth.start, get_user_timezone()),
+    }
 
 
+@tool_errors("get growth history")
 async def get_growth_history(
     child_uid: str,
     start_date: Optional[str] = None,
@@ -175,34 +161,28 @@ async def get_growth_history(
         ValueError: If a date is malformed
         Exception: When API fails
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=30)
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=30)
 
-        entries = await api.list_health_entries(child_uid, range_start, range_end)
+    entries = await api.list_health_entries(child_uid, range_start, range_end)
 
-        result = []
-        for entry in sorted(entries, key=lambda e: float(e.start)):
-            if entry.mode != "growth":
-                continue
-            result.append({
-                "timestamp": timestamp_to_local_iso(entry.start, tz),
-                "weight": entry.weight,
-                "height": entry.height,
-                "head": entry.head,
-                "weight_units": entry.weightUnits,
-                "height_units": entry.heightUnits,
-                "head_units": entry.headUnits,
-            })
+    result = []
+    for entry in sorted(entries, key=lambda e: float(e.start)):
+        if entry.mode != "growth":
+            continue
+        result.append({
+            "timestamp": timestamp_to_local_iso(entry.start, tz),
+            "weight": entry.weight,
+            "height": entry.height,
+            "head": entry.head,
+            "weight_units": entry.weightUnits,
+            "height_units": entry.heightUnits,
+            "head_units": entry.headUnits,
+        })
 
-        return result
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to get growth history: {str(e)}")
+    return result
 
 
 def register_growth_tools(mcp):

@@ -16,6 +16,7 @@ from ..utils import (
     timestamp_to_local_iso,
 )
 from .children import validate_child_uid
+from .errors import tool_errors
 from .timers import (
     ACTIVITY_MODES,
     ensure_tracker_document,
@@ -45,6 +46,7 @@ async def _active_activity(api, child_uid: str):
     return None, None
 
 
+@tool_errors("log activity")
 async def log_activity(
     child_uid: str,
     activity: str,
@@ -77,57 +79,52 @@ async def log_activity(
                     or end_time is before start_time
         Exception: If a timer for the same activity is running or paused, or API fails
     """
-    try:
-        mode = normalize_activity(activity)
-        if end_time is not None and duration_minutes is not None:
-            raise ValueError("Provide either end_time or duration_minutes, not both")
-        if duration_minutes is not None and duration_minutes < 0:
-            raise ValueError("duration_minutes must not be negative")
+    mode = normalize_activity(activity)
+    if end_time is not None and duration_minutes is not None:
+        raise ValueError("Provide either end_time or duration_minutes, not both")
+    if duration_minutes is not None and duration_minutes < 0:
+        raise ValueError("duration_minutes must not be negative")
 
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        start_dt = resolve_time(start_time, tz)
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    start_dt = resolve_time(start_time, tz)
 
-        # The library's log_activity resets that activity's live timer, which would
-        # silently discard a session in progress.
-        if timer_state((await get_activity_timers(api, child_uid)).get(mode)) != "idle":
-            raise Exception(
-                f"A {mode} timer is in progress; complete or cancel it before logging a past {mode}"
-            )
-        await ensure_tracker_document(api, "activities", child_uid)
-
-        duration_sec: Optional[float] = None
-        if duration_minutes is not None:
-            duration_sec = float(duration_minutes) * 60
-        elif end_time is not None:
-            end_dt = parse_iso_datetime(end_time, tz)
-            if end_dt < start_dt:
-                raise ValueError("end_time must not be before start_time")
-            duration_sec = (end_dt - start_dt).total_seconds()
-
-        await api.log_activity(
-            child_uid,
-            mode=mode,
-            start_time=start_dt,
-            duration=duration_sec,
-            notes=notes,
+    # The library's log_activity resets that activity's live timer, which would
+    # silently discard a session in progress.
+    if timer_state((await get_activity_timers(api, child_uid)).get(mode)) != "idle":
+        raise Exception(
+            f"A {mode} timer is in progress; complete or cancel it before logging a past {mode}"
         )
+    await ensure_tracker_document(api, "activities", child_uid)
 
-        return {
-            "success": True,
-            "message": f"Logged {mode} for child {child_uid}",
-            "activity": mode,
-            "start_time": timestamp_to_local_iso(start_dt.timestamp(), tz),
-            "duration_minutes": seconds_to_minutes(duration_sec) if duration_sec is not None else None,
-        }
+    duration_sec: Optional[float] = None
+    if duration_minutes is not None:
+        duration_sec = float(duration_minutes) * 60
+    elif end_time is not None:
+        end_dt = parse_iso_datetime(end_time, tz)
+        if end_dt < start_dt:
+            raise ValueError("end_time must not be before start_time")
+        duration_sec = (end_dt - start_dt).total_seconds()
 
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to log activity: {str(e)}")
+    await api.log_activity(
+        child_uid,
+        mode=mode,
+        start_time=start_dt,
+        duration=duration_sec,
+        notes=notes,
+    )
+
+    return {
+        "success": True,
+        "message": f"Logged {mode} for child {child_uid}",
+        "activity": mode,
+        "start_time": timestamp_to_local_iso(start_dt.timestamp(), tz),
+        "duration_minutes": seconds_to_minutes(duration_sec) if duration_sec is not None else None,
+    }
 
 
+@tool_errors("start activity")
 async def start_activity(child_uid: str, activity: str, start_time: Optional[str] = None) -> Dict[str, Any]:
     """
     Start an activity timer.
@@ -146,36 +143,30 @@ async def start_activity(child_uid: str, activity: str, start_time: Optional[str
         Exception: If another activity is active (use switch_activity), this activity is
                    already active and no start_time was given, or API fails
     """
-    try:
-        mode = normalize_activity(activity)
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        start_dt = parse_iso_datetime(start_time, tz) if start_time else None
+    mode = normalize_activity(activity)
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    start_dt = parse_iso_datetime(start_time, tz) if start_time else None
 
-        active_mode, _ = await _active_activity(api, child_uid)
-        if active_mode is not None and active_mode != mode:
-            raise Exception(
-                f"{active_mode} is already being timed; use switch_activity or complete it first"
-            )
-        if active_mode == mode and start_dt is None:
-            raise Exception(f"{mode} is already being timed for child {child_uid}")
+    active_mode, _ = await _active_activity(api, child_uid)
+    if active_mode is not None and active_mode != mode:
+        raise Exception(
+            f"{active_mode} is already being timed; use switch_activity or complete it first"
+        )
+    if active_mode == mode and start_dt is None:
+        raise Exception(f"{mode} is already being timed for child {child_uid}")
 
-        await api.start_activity(child_uid, mode, start_time=start_dt)
+    await api.start_activity(child_uid, mode, start_time=start_dt)
 
-        effective = start_dt or resolve_time(None, tz)
-        verb = "start time adjusted" if active_mode == mode else "started"
-        return {
-            "success": True,
-            "message": f"{mode} timer {verb} for child {child_uid}",
-            "activity": mode,
-            "timestamp": timestamp_to_local_iso(effective.timestamp(), tz),
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to start activity: {str(e)}")
+    effective = start_dt or resolve_time(None, tz)
+    verb = "start time adjusted" if active_mode == mode else "started"
+    return {
+        "success": True,
+        "message": f"{mode} timer {verb} for child {child_uid}",
+        "activity": mode,
+        "timestamp": timestamp_to_local_iso(effective.timestamp(), tz),
+    }
 
 
 async def _transition(child_uid: str, activity: Optional[str], allowed: tuple, action: str):
@@ -193,6 +184,7 @@ async def _transition(child_uid: str, activity: Optional[str], allowed: tuple, a
     return api, mode
 
 
+@tool_errors("pause activity")
 async def pause_activity(child_uid: str, activity: Optional[str] = None) -> Dict[str, Any]:
     """
     Pause the running activity timer.
@@ -210,21 +202,17 @@ async def pause_activity(child_uid: str, activity: Optional[str] = None) -> Dict
     Raises:
         Exception: If no running activity timer exists, or API fails
     """
-    try:
-        api, mode = await _transition(child_uid, activity, ("running",), "pause activity")
-        await api.pause_activity(child_uid, mode)
-        return {
-            "success": True,
-            "message": f"{mode} timer paused for child {child_uid}",
-            "activity": mode,
-            "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
-        }
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to pause activity: {str(e)}")
+    api, mode = await _transition(child_uid, activity, ("running",), "pause activity")
+    await api.pause_activity(child_uid, mode)
+    return {
+        "success": True,
+        "message": f"{mode} timer paused for child {child_uid}",
+        "activity": mode,
+        "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
+    }
 
 
+@tool_errors("resume activity")
 async def resume_activity(child_uid: str, activity: Optional[str] = None) -> Dict[str, Any]:
     """
     Resume a paused activity timer.
@@ -239,21 +227,17 @@ async def resume_activity(child_uid: str, activity: Optional[str] = None) -> Dic
     Raises:
         Exception: If no paused activity timer exists, or API fails
     """
-    try:
-        api, mode = await _transition(child_uid, activity, ("paused",), "resume activity")
-        await api.resume_activity(child_uid, mode)
-        return {
-            "success": True,
-            "message": f"{mode} timer resumed for child {child_uid}",
-            "activity": mode,
-            "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
-        }
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to resume activity: {str(e)}")
+    api, mode = await _transition(child_uid, activity, ("paused",), "resume activity")
+    await api.resume_activity(child_uid, mode)
+    return {
+        "success": True,
+        "message": f"{mode} timer resumed for child {child_uid}",
+        "activity": mode,
+        "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
+    }
 
 
+@tool_errors("complete activity")
 async def complete_activity(
     child_uid: str,
     activity: Optional[str] = None,
@@ -275,23 +259,19 @@ async def complete_activity(
     Raises:
         Exception: If no active activity timer exists, or API fails
     """
-    try:
-        tz = get_user_timezone()
-        end_dt = parse_iso_datetime(end_time, tz) if end_time else None
-        api, mode = await _transition(child_uid, activity, ("running", "paused"), "complete activity")
-        await api.complete_activity(child_uid, mode, end_time=end_dt, notes=notes)
-        return {
-            "success": True,
-            "message": f"{mode} saved for child {child_uid}",
-            "activity": mode,
-            "timestamp": resolve_time(None, tz).isoformat(),
-        }
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to complete activity: {str(e)}")
+    tz = get_user_timezone()
+    end_dt = parse_iso_datetime(end_time, tz) if end_time else None
+    api, mode = await _transition(child_uid, activity, ("running", "paused"), "complete activity")
+    await api.complete_activity(child_uid, mode, end_time=end_dt, notes=notes)
+    return {
+        "success": True,
+        "message": f"{mode} saved for child {child_uid}",
+        "activity": mode,
+        "timestamp": resolve_time(None, tz).isoformat(),
+    }
 
 
+@tool_errors("cancel activity")
 async def cancel_activity(child_uid: str, activity: Optional[str] = None) -> Dict[str, Any]:
     """
     Cancel and discard the activity timer.
@@ -306,21 +286,17 @@ async def cancel_activity(child_uid: str, activity: Optional[str] = None) -> Dic
     Raises:
         Exception: If no active activity timer exists, or API fails
     """
-    try:
-        api, mode = await _transition(child_uid, activity, ("running", "paused"), "cancel activity")
-        await api.cancel_activity(child_uid, mode)
-        return {
-            "success": True,
-            "message": f"{mode} timer cancelled for child {child_uid}",
-            "activity": mode,
-            "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
-        }
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to cancel activity: {str(e)}")
+    api, mode = await _transition(child_uid, activity, ("running", "paused"), "cancel activity")
+    await api.cancel_activity(child_uid, mode)
+    return {
+        "success": True,
+        "message": f"{mode} timer cancelled for child {child_uid}",
+        "activity": mode,
+        "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
+    }
 
 
+@tool_errors("switch activity")
 async def switch_activity(child_uid: str, activity: str) -> Dict[str, Any]:
     """
     Change which activity the running/paused activity timer is tracking.
@@ -336,31 +312,27 @@ async def switch_activity(child_uid: str, activity: str) -> Dict[str, Any]:
         ValueError: If activity is invalid
         Exception: If no activity timer is active, it is already tracking that activity, or API fails
     """
-    try:
-        mode = normalize_activity(activity)
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        active_mode, _ = await _active_activity(api, child_uid)
-        if active_mode is None:
-            raise Exception("Cannot switch activity: no active activity timer")
-        if active_mode == mode:
-            raise Exception(f"The active timer is already tracking {mode}")
+    mode = normalize_activity(activity)
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    active_mode, _ = await _active_activity(api, child_uid)
+    if active_mode is None:
+        raise Exception("Cannot switch activity: no active activity timer")
+    if active_mode == mode:
+        raise Exception(f"The active timer is already tracking {mode}")
 
-        await api.switch_activity(child_uid, mode)
+    await api.switch_activity(child_uid, mode)
 
-        return {
-            "success": True,
-            "message": f"Switched activity timer from {active_mode} to {mode} for child {child_uid}",
-            "activity": mode,
-            "previous_activity": active_mode,
-            "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
-        }
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to switch activity: {str(e)}")
+    return {
+        "success": True,
+        "message": f"Switched activity timer from {active_mode} to {mode} for child {child_uid}",
+        "activity": mode,
+        "previous_activity": active_mode,
+        "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
+    }
 
 
+@tool_errors("get activity history")
 async def get_activity_history(
     child_uid: str,
     start_date: Optional[str] = None,
@@ -388,36 +360,30 @@ async def get_activity_history(
         ValueError: If activity or a date is invalid
         Exception: When API fails
     """
-    try:
-        mode_filter = normalize_activity(activity) if activity else None
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=7)
+    mode_filter = normalize_activity(activity) if activity else None
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=7)
 
-        intervals = await api.list_activity_intervals(child_uid, range_start, range_end)
+    intervals = await api.list_activity_intervals(child_uid, range_start, range_end)
 
-        result = []
-        for interval in sorted(intervals, key=lambda i: float(i.start)):
-            if mode_filter and interval.mode != mode_filter:
-                continue
-            duration = interval.duration
-            result.append({
-                "activity": interval.mode,
-                "start_time": timestamp_to_local_iso(interval.start, tz),
-                "end_time": (
-                    timestamp_to_local_iso(float(interval.start) + float(duration), tz)
-                    if duration is not None else None
-                ),
-                "duration_minutes": seconds_to_minutes(duration) if duration is not None else None,
-                "notes": interval.notes,
-            })
-        return result
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to get activity history: {str(e)}")
+    result = []
+    for interval in sorted(intervals, key=lambda i: float(i.start)):
+        if mode_filter and interval.mode != mode_filter:
+            continue
+        duration = interval.duration
+        result.append({
+            "activity": interval.mode,
+            "start_time": timestamp_to_local_iso(interval.start, tz),
+            "end_time": (
+                timestamp_to_local_iso(float(interval.start) + float(duration), tz)
+                if duration is not None else None
+            ),
+            "duration_minutes": seconds_to_minutes(duration) if duration is not None else None,
+            "notes": interval.notes,
+        })
+    return result
 
 
 def register_activity_tools(mcp):

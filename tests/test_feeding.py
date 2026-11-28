@@ -93,7 +93,10 @@ async def test_nursing_timer_lifecycle(api, db):
 
     switched = await feeding.switch_feeding_side(CHILD)
     assert switched["side"] == "right"
+    assert "paused" not in switched["message"]
+    # Switching a running session keeps it running, now on the new side
     assert _timer(db)["activeSide"] == "right"
+    assert _timer(db)["paused"] is False and _timer(db)["active"] is True
 
     await feeding.pause_feeding(CHILD)
     assert _timer(db)["paused"] is True

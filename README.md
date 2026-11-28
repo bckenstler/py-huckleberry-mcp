@@ -275,8 +275,13 @@ To add a new tool:
 5. Register the module in `server.py` if creating a new module
 6. `await` every `huckleberry-api` call - the library is fully async
 
+Wrap each tool in `@tool_errors("<action>")` (from `tools/errors.py`) instead of writing
+try/except: input errors (`ValueError`) reach the caller unchanged, and anything else is
+reported as `Failed to <action>: <cause>`. Use `health=True` for tools that write health data.
+
 Example:
 ```python
+@tool_errors("do my thing")
 async def my_new_tool(child_uid: str, data: str) -> Dict[str, Any]:
     """Tool description here.
 
@@ -287,6 +292,7 @@ async def my_new_tool(child_uid: str, data: str) -> Dict[str, Any]:
     Returns:
         Status message and data
     """
+    await validate_child_uid(child_uid)
     api = await get_authenticated_api()
     # Implementation...
     return {"success": True, "message": "Done"}

@@ -2,7 +2,6 @@
 
 from zoneinfo import ZoneInfo
 from huckleberry_mcp.utils import (
-    iso_to_timestamp,
     iso_datetime_to_timestamp,
     timestamp_to_local_iso,
 )

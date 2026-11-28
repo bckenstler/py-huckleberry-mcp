@@ -2,7 +2,7 @@
 
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
-from huckleberry_mcp.auth import HuckleberryAuth, HuckleberryAuthError, get_authenticated_api
+from huckleberry_mcp.auth import HuckleberryAuth, HuckleberryAuthError
 
 
 @pytest.fixture

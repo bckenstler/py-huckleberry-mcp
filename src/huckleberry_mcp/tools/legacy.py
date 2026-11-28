@@ -15,6 +15,7 @@ from google.cloud.firestore_v1.field_path import FieldPath
 
 from ..auth import get_authenticated_api
 from .children import validate_child_uid
+from .errors import tool_errors
 
 LEGACY_UNIT_FIXES = {
     "weightUnits": {"lbs": "lbs.oz"},
@@ -94,6 +95,7 @@ async def health_error_message(child_uid: str, error: Exception) -> str:
     return message
 
 
+@tool_errors("repair growth units")
 async def repair_growth_units(child_uid: str, dry_run: bool = True) -> Dict[str, Any]:
     """
     Fix growth entries saved by older versions of this server with legacy unit codes.
@@ -118,41 +120,35 @@ async def repair_growth_units(child_uid: str, dry_run: bool = True) -> Dict[str,
         ValueError: If child_uid is invalid
         Exception: When API fails
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
 
-        found = await find_legacy_growth_units(api, child_uid)
-        fixed = 0
-        if not dry_run:
-            for item in found:
-                await item["ref"].update({
-                    FieldPath(*item["prefix"], field).to_api_repr(): value
-                    for field, value in item["fixes"].items()
-                })
-                fixed += 1
+    found = await find_legacy_growth_units(api, child_uid)
+    fixed = 0
+    if not dry_run:
+        for item in found:
+            await item["ref"].update({
+                FieldPath(*item["prefix"], field).to_api_repr(): value
+                for field, value in item["fixes"].items()
+            })
+            fixed += 1
 
-        if not found:
-            message = "No legacy growth unit codes found; nothing to repair."
-        elif dry_run:
-            message = (
-                f"Found {len(found)} growth entr{'y' if len(found) == 1 else 'ies'} with legacy unit "
-                "codes. Call again with dry_run=False to fix them."
-            )
-        else:
-            message = f"Fixed unit codes on {fixed} growth entr{'y' if fixed == 1 else 'ies'}."
+    if not found:
+        message = "No legacy growth unit codes found; nothing to repair."
+    elif dry_run:
+        message = (
+            f"Found {len(found)} growth entr{'y' if len(found) == 1 else 'ies'} with legacy unit "
+            "codes. Call again with dry_run=False to fix them."
+        )
+    else:
+        message = f"Fixed unit codes on {fixed} growth entr{'y' if fixed == 1 else 'ies'}."
 
-        return {
-            "dry_run": dry_run,
-            "entries_found": len(found),
-            "entries_fixed": fixed,
-            "message": message,
-        }
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to repair growth units: {str(e)}")
+    return {
+        "dry_run": dry_run,
+        "entries_found": len(found),
+        "entries_fixed": fixed,
+        "message": message,
+    }
 
 
 def register_legacy_tools(mcp):

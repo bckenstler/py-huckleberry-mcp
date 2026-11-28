@@ -2,21 +2,20 @@
 
 import typing
 from typing import Any, Dict, List, Optional
-
-from pydantic import ValidationError
-
 from huckleberry_api.firebase_types import MedicationUnits, TemperatureUnits
 
 from ..auth import get_authenticated_api, get_user_timezone
 from ..utils import require_choice, resolve_date_range, resolve_time, timestamp_to_local_iso
 from .children import validate_child_uid
+from .errors import tool_errors
 from .timers import ensure_tracker_document
-from .legacy import health_error_message
+
 
 TEMPERATURE_UNITS = typing.get_args(TemperatureUnits)
 MEDICINE_UNITS = typing.get_args(MedicationUnits)
 
 
+@tool_errors("log temperature", health=True)
 async def log_temperature(
     child_uid: str,
     temperature: float,
@@ -46,42 +45,34 @@ async def log_temperature(
         ValueError: If units is invalid or temperature is not positive
         Exception: When API fails
     """
-    try:
-        units = require_choice(units.upper(), TEMPERATURE_UNITS, "units")
-        if temperature <= 0:
-            raise ValueError("temperature must be a positive number")
+    units = require_choice(units.upper(), TEMPERATURE_UNITS, "units")
+    if temperature <= 0:
+        raise ValueError("temperature must be a positive number")
 
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        measured_dt = resolve_time(timestamp, tz)
-        await ensure_tracker_document(api, "health", child_uid)
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    measured_dt = resolve_time(timestamp, tz)
+    await ensure_tracker_document(api, "health", child_uid)
 
-        await api.log_temperature(
-            child_uid,
-            start_time=measured_dt,
-            amount=float(temperature),
-            units=units,
-            notes=notes or None,
-        )
+    await api.log_temperature(
+        child_uid,
+        start_time=measured_dt,
+        amount=float(temperature),
+        units=units,
+        notes=notes or None,
+    )
 
-        return {
-            "success": True,
-            "message": f"Logged temperature {temperature}°{units} for child {child_uid}",
-            "temperature": temperature,
-            "units": units,
-            "timestamp": timestamp_to_local_iso(measured_dt.timestamp(), tz),
-        }
-
-    except ValidationError as e:
-        # Raised by huckleberry-api when stored data doesn't match its schema
-        raise Exception(f"Failed to log temperature: {await health_error_message(child_uid, e)}")
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to log temperature: {await health_error_message(child_uid, e)}")
+    return {
+        "success": True,
+        "message": f"Logged temperature {temperature}°{units} for child {child_uid}",
+        "temperature": temperature,
+        "units": units,
+        "timestamp": timestamp_to_local_iso(measured_dt.timestamp(), tz),
+    }
 
 
+@tool_errors("list medicines")
 async def list_medicines(child_uid: str) -> List[Dict[str, Any]]:
     """
     List the medicines saved for a child (the names selectable in the app).
@@ -98,26 +89,21 @@ async def list_medicines(child_uid: str) -> List[Dict[str, Any]]:
     Raises:
         Exception: When API fails
     """
-    try:
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
 
-        result = []
-        for medicine in await api.list_medicine_types(child_uid):
-            last = medicine.lastTake
-            result.append({
-                "name": medicine.name,
-                "last_amount": last.amount if last else None,
-                "last_units": last.units if last else None,
-            })
-        return result
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to list medicines: {str(e)}")
+    result = []
+    for medicine in await api.list_medicine_types(child_uid):
+        last = medicine.lastTake
+        result.append({
+            "name": medicine.name,
+            "last_amount": last.amount if last else None,
+            "last_units": last.units if last else None,
+        })
+    return result
 
 
+@tool_errors("log medicine", health=True)
 async def log_medicine(
     child_uid: str,
     medicine_name: str,
@@ -153,62 +139,54 @@ async def log_medicine(
         ValueError: If medicine_name is empty, units is invalid, or amount is given without units
         Exception: When API fails
     """
-    try:
-        name = (medicine_name or "").strip()
-        if not name:
-            raise ValueError("medicine_name must not be empty")
-        if units is not None:
-            units = require_choice(units.lower(), MEDICINE_UNITS, "units")
-        if amount is not None:
-            if amount < 0:
-                raise ValueError("amount must not be negative")
-            if units is None:
-                raise ValueError("units is required when amount is provided")
+    name = (medicine_name or "").strip()
+    if not name:
+        raise ValueError("medicine_name must not be empty")
+    if units is not None:
+        units = require_choice(units.lower(), MEDICINE_UNITS, "units")
+    if amount is not None:
+        if amount < 0:
+            raise ValueError("amount must not be negative")
+        if units is None:
+            raise ValueError("units is required when amount is provided")
 
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        given_dt = resolve_time(timestamp, tz)
-        await ensure_tracker_document(api, "health", child_uid)
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    given_dt = resolve_time(timestamp, tz)
+    await ensure_tracker_document(api, "health", child_uid)
 
-        medicine = None
-        for candidate in await api.list_medicine_types(child_uid):
-            if candidate.name.strip().casefold() == name.casefold():
-                medicine = candidate
-                break
-        created = medicine is None
-        if created:
-            medicine = await api.create_medicine_type(child_uid, name)
+    medicine = None
+    for candidate in await api.list_medicine_types(child_uid):
+        if candidate.name.strip().casefold() == name.casefold():
+            medicine = candidate
+            break
+    created = medicine is None
+    if created:
+        medicine = await api.create_medicine_type(child_uid, name)
 
-        await api.log_medicine(
-            child_uid,
-            start_time=given_dt,
-            medicine_type=medicine,
-            amount=amount,
-            units=units,
-            notes=notes or "",
-        )
+    await api.log_medicine(
+        child_uid,
+        start_time=given_dt,
+        medicine_type=medicine,
+        amount=amount,
+        units=units,
+        notes=notes or "",
+    )
 
-        dose = f" ({amount} {units})" if amount is not None else ""
-        return {
-            "success": True,
-            "message": f"Logged {medicine.name}{dose} for child {child_uid}",
-            "medicine_name": medicine.name,
-            "created_medicine": created,
-            "amount": amount,
-            "units": units,
-            "timestamp": timestamp_to_local_iso(given_dt.timestamp(), tz),
-        }
-
-    except ValidationError as e:
-        # Raised by huckleberry-api when stored data doesn't match its schema
-        raise Exception(f"Failed to log medicine: {await health_error_message(child_uid, e)}")
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to log medicine: {await health_error_message(child_uid, e)}")
+    dose = f" ({amount} {units})" if amount is not None else ""
+    return {
+        "success": True,
+        "message": f"Logged {medicine.name}{dose} for child {child_uid}",
+        "medicine_name": medicine.name,
+        "created_medicine": created,
+        "amount": amount,
+        "units": units,
+        "timestamp": timestamp_to_local_iso(given_dt.timestamp(), tz),
+    }
 
 
+@tool_errors("get health history")
 async def get_health_history(
     child_uid: str,
     start_date: Optional[str] = None,
@@ -236,51 +214,45 @@ async def get_health_history(
         ValueError: If entry_type or a date is invalid
         Exception: When API fails
     """
-    try:
-        if entry_type is not None:
-            require_choice(entry_type, ("temperature", "medication", "growth"), "entry_type")
+    if entry_type is not None:
+        require_choice(entry_type, ("temperature", "medication", "growth"), "entry_type")
 
-        await validate_child_uid(child_uid)
-        api = await get_authenticated_api()
-        tz = get_user_timezone()
-        range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=30)
+    await validate_child_uid(child_uid)
+    api = await get_authenticated_api()
+    tz = get_user_timezone()
+    range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=30)
 
-        entries = await api.list_health_entries(child_uid, range_start, range_end)
+    entries = await api.list_health_entries(child_uid, range_start, range_end)
 
-        result = []
-        for entry in sorted(entries, key=lambda e: float(e.start)):
-            if entry_type is not None and entry.mode != entry_type:
-                continue
-            item: Dict[str, Any] = {
-                "type": entry.mode,
-                "timestamp": timestamp_to_local_iso(entry.start, tz),
-            }
-            if entry.mode == "temperature":
-                item.update({"temperature": entry.amount, "units": entry.units, "notes": entry.notes})
-            elif entry.mode == "medication":
-                item.update({
-                    "medicine_name": entry.medication_name,
-                    "amount": entry.amount,
-                    "units": entry.units,
-                    "notes": entry.notes,
-                })
-            elif entry.mode == "growth":
-                item.update({
-                    "weight": entry.weight,
-                    "height": entry.height,
-                    "head": entry.head,
-                    "weight_units": entry.weightUnits,
-                    "height_units": entry.heightUnits,
-                    "head_units": entry.headUnits,
-                })
-            result.append(item)
+    result = []
+    for entry in sorted(entries, key=lambda e: float(e.start)):
+        if entry_type is not None and entry.mode != entry_type:
+            continue
+        item: Dict[str, Any] = {
+            "type": entry.mode,
+            "timestamp": timestamp_to_local_iso(entry.start, tz),
+        }
+        if entry.mode == "temperature":
+            item.update({"temperature": entry.amount, "units": entry.units, "notes": entry.notes})
+        elif entry.mode == "medication":
+            item.update({
+                "medicine_name": entry.medication_name,
+                "amount": entry.amount,
+                "units": entry.units,
+                "notes": entry.notes,
+            })
+        elif entry.mode == "growth":
+            item.update({
+                "weight": entry.weight,
+                "height": entry.height,
+                "head": entry.head,
+                "weight_units": entry.weightUnits,
+                "height_units": entry.heightUnits,
+                "head_units": entry.headUnits,
+            })
+        result.append(item)
 
-        return result
-
-    except ValueError:
-        raise
-    except Exception as e:
-        raise Exception(f"Failed to get health history: {str(e)}")
+    return result
 
 
 def register_health_tools(mcp):
