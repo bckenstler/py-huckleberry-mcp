@@ -7,6 +7,8 @@ use switch_activity to change which activity the running timer tracks.
 
 from typing import Any, Dict, List, Optional
 
+from huckleberry_api.firebase_types import ActivityMode
+
 from ..auth import get_authenticated_api, get_user_timezone
 from ..utils import (
     parse_iso_datetime,
@@ -28,7 +30,7 @@ from .timers import (
 _MODE_LOOKUP = {m.casefold(): m for m in ACTIVITY_MODES}
 
 
-def normalize_activity(activity: str) -> str:
+def normalize_activity(activity: str) -> ActivityMode:
     """Accept 'tummyTime', 'tummy time', 'tummy_time', 'Tummy-Time' etc."""
     key = "".join(ch for ch in (activity or "") if ch.isalnum()).casefold()
     if key not in _MODE_LOOKUP:

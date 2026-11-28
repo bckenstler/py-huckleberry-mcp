@@ -1,6 +1,9 @@
 """Shared utility functions for Huckleberry MCP server."""
 
 from datetime import datetime, timedelta, timezone, tzinfo
+from typing import Sequence, TypeVar, cast
+
+Choice = TypeVar("Choice", bound=str)
 
 
 def iso_to_timestamp(iso_date: str, user_timezone: tzinfo | None = None) -> int:
@@ -122,8 +125,15 @@ def seconds_to_minutes(seconds: float | int | None) -> int:
     return int(float(seconds) // 60)
 
 
-def require_choice(value: str, choices: tuple[str, ...] | list[str], name: str) -> str:
-    """Raise ValueError unless value is one of choices."""
+def require_choice(value: str, choices: Sequence[Choice], name: str) -> Choice:
+    """Return value narrowed to the choices' type; raise ValueError if it isn't one of them."""
     if value not in choices:
         raise ValueError(f"Invalid {name} '{value}'. Must be one of: {', '.join(choices)}")
-    return value
+    return cast(Choice, value)
+
+
+def optional_choice(value: str | None, choices: Sequence[Choice], name: str) -> Choice | None:
+    """Like require_choice, but None or "" mean 'not provided'."""
+    if not value:
+        return None
+    return require_choice(value, choices, name)

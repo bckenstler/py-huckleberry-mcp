@@ -7,9 +7,11 @@ with the helpers below and raise ``TimerStateError`` when the transition is
 not valid.
 """
 
+import typing
 from typing import Any, Dict, Optional
 
 from huckleberry_api.firebase_types import (
+    ActivityMode,
     FirebaseActivityDocumentData,
     FirebasePumpDocumentData,
 )
@@ -19,16 +21,7 @@ from ..utils import ms_to_local_iso, timestamp_to_local_iso
 from .children import validate_child_uid
 from .errors import tool_errors
 
-ACTIVITY_MODES = (
-    "bath",
-    "tummyTime",
-    "storyTime",
-    "screenTime",
-    "skinToSkin",
-    "outdoorPlay",
-    "indoorPlay",
-    "brushTeeth",
-)
+ACTIVITY_MODES: tuple[ActivityMode, ...] = typing.get_args(ActivityMode)
 
 
 class TimerStateError(Exception):

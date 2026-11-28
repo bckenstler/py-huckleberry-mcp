@@ -19,13 +19,14 @@ Only one feeding session can be active per child at a time.
 
 import typing
 from datetime import timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
-from huckleberry_api.firebase_types import BottleType, SolidsReaction
+from huckleberry_api.firebase_types import BottleType, SolidsReaction, VolumeUnits
 from huckleberry_api.models import SolidsFoodReference
 
 from ..auth import get_authenticated_api, get_user_timezone
 from ..utils import (
+    optional_choice,
     parse_iso_datetime,
     require_choice,
     resolve_date_range,
@@ -37,10 +38,12 @@ from .children import validate_child_uid
 from .errors import tool_errors
 from .timers import get_nursing_timer, require_state, timer_state
 
-BOTTLE_TYPES = typing.get_args(BottleType)
-VOLUME_UNITS = ("oz", "ml")
-SIDES = ("left", "right")
-SOLIDS_REACTIONS = typing.get_args(SolidsReaction)
+Side = Literal["left", "right"]
+
+BOTTLE_TYPES: tuple[BottleType, ...] = typing.get_args(BottleType)
+VOLUME_UNITS: tuple[VolumeUnits, ...] = ("oz", "ml")
+SIDES: tuple[Side, ...] = typing.get_args(Side)
+SOLIDS_REACTIONS: tuple[SolidsReaction, ...] = typing.get_args(SolidsReaction)
 
 
 @tool_errors("log bottle feeding")
@@ -81,8 +84,8 @@ async def log_bottle_feeding(
         ValueError: If bottle_type or units are invalid, or amount is not positive
         Exception: When API fails
     """
-    require_choice(bottle_type, BOTTLE_TYPES, "bottle_type")
-    require_choice(units, VOLUME_UNITS, "units")
+    bottle = require_choice(bottle_type, BOTTLE_TYPES, "bottle_type")
+    volume_units = require_choice(units, VOLUME_UNITS, "units")
     if amount <= 0:
         raise ValueError("Amount must be a positive number")
 
@@ -95,8 +98,8 @@ async def log_bottle_feeding(
         child_uid,
         start_time=feed_dt,
         amount=float(amount),
-        bottle_type=bottle_type,
-        units=units,
+        bottle_type=bottle,
+        units=volume_units,
         notes=notes,
     )
 
@@ -151,8 +154,7 @@ async def log_breastfeeding(
         ValueError: If invalid combination of parameters provided (e.g., both end_time and durations)
         Exception: When API fails
     """
-    if last_side is not None:
-        require_choice(last_side, SIDES, "last_side")
+    finish_side = optional_choice(last_side, SIDES, "last_side")
 
     tz = get_user_timezone()
     start_dt = parse_iso_datetime(start_time, tz)
@@ -160,15 +162,15 @@ async def log_breastfeeding(
     if end_time is not None:
         if left_duration_minutes is not None or right_duration_minutes is not None:
             raise ValueError("When using end_time, do not specify left_duration_minutes or right_duration_minutes")
-        if last_side is None:
+        if finish_side is None:
             raise ValueError("When using end_time, last_side is required to determine which breast to assign duration to")
 
         end_dt = parse_iso_datetime(end_time, tz)
         total_sec = (end_dt - start_dt).total_seconds()
         if total_sec <= 0:
             raise ValueError("end_time must be after start_time")
-        left_sec = total_sec if last_side == "left" else 0.0
-        right_sec = total_sec if last_side == "right" else 0.0
+        left_sec = total_sec if finish_side == "left" else 0.0
+        right_sec = total_sec if finish_side == "right" else 0.0
     else:
         if left_duration_minutes is None and right_duration_minutes is None:
             raise ValueError("Must provide either end_time OR at least one of left_duration_minutes/right_duration_minutes")
@@ -179,8 +181,8 @@ async def log_breastfeeding(
             raise ValueError("Durations must not be negative")
         if left_sec + right_sec <= 0:
             raise ValueError("Total duration must be positive")
-        if last_side is None:
-            last_side = "right" if right_sec >= left_sec else "left"
+        if finish_side is None:
+            finish_side = "right" if right_sec >= left_sec else "left"
         end_dt = start_dt + timedelta(seconds=left_sec + right_sec)
 
     await validate_child_uid(child_uid)
@@ -190,7 +192,7 @@ async def log_breastfeeding(
         child_uid,
         start_time=start_dt,
         end_time=end_dt,
-        side=last_side,
+        side=finish_side,
         left_duration=left_sec,
         right_duration=right_sec,
         notes=notes,
@@ -203,7 +205,7 @@ async def log_breastfeeding(
         "left_duration_minutes": seconds_to_minutes(left_sec),
         "right_duration_minutes": seconds_to_minutes(right_sec),
         "total_duration_minutes": seconds_to_minutes(left_sec + right_sec),
-        "last_side": last_side,
+        "last_side": finish_side,
     }
 
 
@@ -236,7 +238,7 @@ async def start_breastfeeding(
         ValueError: If side is not "left" or "right", or child_uid is invalid
         Exception: If a feeding session is already active (and no start_time given), or API fails
     """
-    side = require_choice(side.lower(), SIDES, "side")
+    start_side = require_choice(side.lower(), SIDES, "side")
     await validate_child_uid(child_uid)
     api = await get_authenticated_api()
     tz = get_user_timezone()
@@ -246,14 +248,14 @@ async def start_breastfeeding(
     if state != "idle" and start_dt is None:
         raise Exception(f"A feeding session is already {state} for child {child_uid}")
 
-    await api.start_nursing(child_uid, side=side, start_time=start_dt)
+    await api.start_nursing(child_uid, side=start_side, start_time=start_dt)
 
     effective = start_dt or resolve_time(None, tz)
-    verb = "start time adjusted" if state != "idle" else f"started on {side} side"
+    verb = "start time adjusted" if state != "idle" else f"started on {start_side} side"
     return {
         "success": True,
         "message": f"Breastfeeding {verb} for child {child_uid}",
-        "side": side,
+        "side": start_side,
         "timestamp": timestamp_to_local_iso(effective.timestamp(), tz),
     }
 
@@ -314,13 +316,12 @@ async def resume_feeding(child_uid: str, side: Optional[str] = None) -> Dict[str
     Precondition:
         A feeding session must be paused (via pause_feeding).
     """
-    if side is not None:
-        side = require_choice(side.lower(), SIDES, "side")
+    resume_side = optional_choice(side.lower() if side else None, SIDES, "side")
     await validate_child_uid(child_uid)
     api = await get_authenticated_api()
     require_state(await get_nursing_timer(api, child_uid), ("paused",), "feeding", "resume feeding")
 
-    await api.resume_nursing(child_uid, side=side)
+    await api.resume_nursing(child_uid, side=resume_side)
 
     return {
         "success": True,
@@ -580,14 +581,14 @@ async def search_solid_foods(child_uid: str, query: str, limit: int = 20) -> Lis
         if key in food.name.casefold():
             results.append({"name": food.name, "source": "custom",
                             "is_common_allergen": None, "recommended_age_to_start": None})
-    for food in await api.list_solids_curated_foods():
-        names = [food.name, *(food.aka or [])]
+    for curated in await api.list_solids_curated_foods():
+        names = [curated.name, *(curated.aka or [])]
         if any(key in n.casefold() for n in names):
             results.append({
-                "name": food.name,
+                "name": curated.name,
                 "source": "curated",
-                "is_common_allergen": food.is_common_allergen,
-                "recommended_age_to_start": food.recommended_age_to_start,
+                "is_common_allergen": curated.is_common_allergen,
+                "recommended_age_to_start": curated.recommended_age_to_start,
             })
     return results[: max(limit, 1)]
 
@@ -635,8 +636,7 @@ async def log_solids(
     names = [f.strip() for f in foods if f and f.strip()]
     if not names:
         raise ValueError("At least one food is required")
-    if reaction is not None:
-        reaction = require_choice(reaction.upper(), SOLIDS_REACTIONS, "reaction")
+    meal_reaction = optional_choice(reaction.upper() if reaction else None, SOLIDS_REACTIONS, "reaction")
     amount = (amount or "").strip() or "medium"
 
     await validate_child_uid(child_uid)
@@ -678,7 +678,7 @@ async def log_solids(
         start_time=meal_dt,
         foods=references,
         notes=notes or "",
-        reaction=reaction,
+        reaction=meal_reaction,
     )
 
     return {

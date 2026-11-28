@@ -54,13 +54,14 @@ class HuckleberryAuth:
         """Authenticate with the Huckleberry API."""
         if not self.email or not self.password:
             self.load_credentials()
+        assert self.email and self.password  # load_credentials raises otherwise
 
         session = aiohttp.ClientSession()
         try:
             api = HuckleberryAPI(
                 email=self.email,
                 password=self.password,
-                timezone=self.timezone,
+                timezone=self.timezone or DEFAULT_TIMEZONE,
                 websession=session,
             )
             await api.authenticate()
@@ -136,7 +137,7 @@ async def get_authenticated_api() -> HuckleberryAPI:
 
 def get_user_timezone() -> ZoneInfo:
     """The user's configured timezone (HUCKLEBERRY_TIMEZONE)."""
-    name = _auth.timezone or os.getenv("HUCKLEBERRY_TIMEZONE", DEFAULT_TIMEZONE)
+    name = _auth.timezone or os.getenv("HUCKLEBERRY_TIMEZONE") or DEFAULT_TIMEZONE
     try:
         return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError):

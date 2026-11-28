@@ -2,18 +2,22 @@
 
 import typing
 from typing import Any, Dict, List, Optional
-from huckleberry_api.firebase_types import MedicationUnits, TemperatureUnits
+
+from huckleberry_api.firebase_types import (
+    FirebaseMedicationTypeDocument,
+    MedicationUnits,
+    TemperatureUnits,
+)
 
 from ..auth import get_authenticated_api, get_user_timezone
-from ..utils import require_choice, resolve_date_range, resolve_time, timestamp_to_local_iso
+from ..utils import optional_choice, require_choice, resolve_date_range, resolve_time, timestamp_to_local_iso
 from .children import validate_child_uid
 from .errors import tool_errors
 from .growth import growth_reading
 from .timers import ensure_tracker_document
 
-
-TEMPERATURE_UNITS = typing.get_args(TemperatureUnits)
-MEDICINE_UNITS = typing.get_args(MedicationUnits)
+TEMPERATURE_UNITS: tuple[TemperatureUnits, ...] = typing.get_args(TemperatureUnits)
+MEDICINE_UNITS: tuple[MedicationUnits, ...] = typing.get_args(MedicationUnits)
 
 
 @tool_errors("log temperature", health=True)
@@ -46,7 +50,7 @@ async def log_temperature(
         ValueError: If units is invalid or temperature is not positive
         Exception: When API fails
     """
-    units = require_choice(units.upper(), TEMPERATURE_UNITS, "units")
+    temp_units = require_choice(units.upper(), TEMPERATURE_UNITS, "units")
     if temperature <= 0:
         raise ValueError("temperature must be a positive number")
 
@@ -60,15 +64,15 @@ async def log_temperature(
         child_uid,
         start_time=measured_dt,
         amount=float(temperature),
-        units=units,
+        units=temp_units,
         notes=notes or None,
     )
 
     return {
         "success": True,
-        "message": f"Logged temperature {temperature}°{units} for child {child_uid}",
+        "message": f"Logged temperature {temperature}°{temp_units} for child {child_uid}",
         "temperature": temperature,
-        "units": units,
+        "units": temp_units,
         "timestamp": timestamp_to_local_iso(measured_dt.timestamp(), tz),
     }
 
@@ -143,12 +147,11 @@ async def log_medicine(
     name = (medicine_name or "").strip()
     if not name:
         raise ValueError("medicine_name must not be empty")
-    if units is not None:
-        units = require_choice(units.lower(), MEDICINE_UNITS, "units")
+    dose_units = optional_choice(units.lower() if units else None, MEDICINE_UNITS, "units")
     if amount is not None:
         if amount < 0:
             raise ValueError("amount must not be negative")
-        if units is None:
+        if dose_units is None:
             raise ValueError("units is required when amount is provided")
 
     await validate_child_uid(child_uid)
@@ -157,13 +160,13 @@ async def log_medicine(
     given_dt = resolve_time(timestamp, tz)
     await ensure_tracker_document(api, "health", child_uid)
 
-    medicine = None
+    medicine: FirebaseMedicationTypeDocument | None = None
     for candidate in await api.list_medicine_types(child_uid):
         if candidate.name.strip().casefold() == name.casefold():
             medicine = candidate
             break
     created = medicine is None
-    if created:
+    if medicine is None:
         medicine = await api.create_medicine_type(child_uid, name)
 
     await api.log_medicine(
@@ -171,18 +174,18 @@ async def log_medicine(
         start_time=given_dt,
         medicine_type=medicine,
         amount=amount,
-        units=units,
+        units=dose_units,
         notes=notes or "",
     )
 
-    dose = f" ({amount} {units})" if amount is not None else ""
+    dose = f" ({amount} {dose_units})" if amount is not None else ""
     return {
         "success": True,
         "message": f"Logged {medicine.name}{dose} for child {child_uid}",
         "medicine_name": medicine.name,
         "created_medicine": created,
         "amount": amount,
-        "units": units,
+        "units": dose_units,
         "timestamp": timestamp_to_local_iso(given_dt.timestamp(), tz),
     }
 

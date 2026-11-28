@@ -1,12 +1,13 @@
 """Growth tracking tools for Huckleberry MCP server."""
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
+
 from ..auth import get_authenticated_api, get_user_timezone
 from ..utils import require_choice, resolve_date_range, resolve_time, timestamp_to_local_iso
 from .children import validate_child_uid
 from .errors import tool_errors
-from .timers import ensure_tracker_document
 from .legacy import REPAIR_HINT, has_legacy_last_growth
+from .timers import ensure_tracker_document
 
 # How the Huckleberry app stores imperial growth (verified against app-entered data):
 #   weightUnits "lbs.oz" -> decimal pounds (6 lb 3 oz is stored as 6.1875)
@@ -15,6 +16,7 @@ from .legacy import REPAIR_HINT, has_legacy_last_growth
 # huckleberry-api writes the height value as given, so imperial heights must be
 # converted from inches to feet before logging, and back to inches when reading.
 INCHES_PER_FOOT = 12.0
+MEASUREMENT_SYSTEMS: tuple[Literal["imperial", "metric"], ...] = ("imperial", "metric")
 
 _UNIT_LABELS = {"kg": "kg", "lbs.oz": "lb", "cm": "cm", "ft.in": "in", "hcm": "cm", "hin": "in"}
 
@@ -83,7 +85,7 @@ async def log_growth(
         ValueError: If units is invalid, no measurements provided, or a measurement is not positive
         Exception: When API fails
     """
-    require_choice(units, ("imperial", "metric"), "units")
+    system = require_choice(units, MEASUREMENT_SYSTEMS, "units")
 
     provided = {k: v for k, v in (("weight", weight), ("height", height), ("head", head)) if v is not None}
     if not provided:
@@ -105,9 +107,9 @@ async def log_growth(
         start_time=measured_dt,
         weight=weight,
         # The app stores imperial height in decimal feet
-        height=height / INCHES_PER_FOOT if (height is not None and units == "imperial") else height,
+        height=height / INCHES_PER_FOOT if (height is not None and system == "imperial") else height,
         head=head,
-        units=units,
+        units=system,
     )
 
     measurements = []

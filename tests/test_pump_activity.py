@@ -2,7 +2,7 @@
 
 import pytest
 
-from huckleberry_mcp.tools import activity, pump, sleep, feeding, timers
+from huckleberry_mcp.tools import activity, feeding, pump, sleep, timers
 from tests.conftest import CHILD
 
 START = "2026-01-10T13:00:00"

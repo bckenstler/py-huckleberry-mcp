@@ -1,7 +1,9 @@
 """Tests for authentication module."""
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
 from huckleberry_mcp.auth import HuckleberryAuth, HuckleberryAuthError
 
 
@@ -55,7 +57,10 @@ def test_load_credentials_default_timezone(auth, monkeypatch):
     assert auth.timezone == "America/New_York"
 
 
-def _patched_api(user=object(), auth_error=None):
+_USER = object()
+
+
+def _patched_api(user=_USER, auth_error=None):
     mock_api = MagicMock()
     mock_api.authenticate = AsyncMock(side_effect=auth_error)
     mock_api.get_user = AsyncMock(return_value=user)

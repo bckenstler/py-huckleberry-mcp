@@ -13,8 +13,11 @@ Pump sessions follow: IDLE -> RUNNING <-> PAUSED -> COMPLETED/CANCELLED
 
 from typing import Any, Dict, List, Optional
 
+from huckleberry_api.firebase_types import VolumeUnits
+
 from ..auth import get_authenticated_api, get_user_timezone
 from ..utils import (
+    optional_choice,
     parse_iso_datetime,
     require_choice,
     resolve_date_range,
@@ -26,7 +29,7 @@ from .children import validate_child_uid
 from .errors import tool_errors
 from .timers import ensure_tracker_document, get_pump_timer, require_state, timer_state
 
-VOLUME_UNITS = ("oz", "ml")
+VOLUME_UNITS: tuple[VolumeUnits, ...] = ("oz", "ml")
 
 
 def _validate_amounts(
@@ -90,7 +93,7 @@ async def log_pump(
         ValueError: If amounts are missing/conflicting/negative or units invalid
         Exception: When API fails
     """
-    require_choice(units, VOLUME_UNITS, "units")
+    volume_units = require_choice(units, VOLUME_UNITS, "units")
     _validate_amounts(left_amount, right_amount, total_amount)
     if duration_minutes is not None and duration_minutes < 0:
         raise ValueError("duration_minutes must not be negative")
@@ -109,16 +112,16 @@ async def log_pump(
         left_amount=left,
         right_amount=right,
         total_amount=total,
-        units=units,
+        units=volume_units,
         notes=notes,
     )
 
     amount = total if total is not None else left + right
     return {
         "success": True,
-        "message": f"Logged pumping session ({amount}{units}) for child {child_uid}",
+        "message": f"Logged pumping session ({amount}{volume_units}) for child {child_uid}",
         "total_amount": amount,
-        "units": units,
+        "units": volume_units,
         "start_time": timestamp_to_local_iso(start_dt.timestamp(), tz),
     }
 
@@ -245,8 +248,7 @@ async def complete_pump(
         ValueError: If amounts are missing/conflicting/negative or units invalid
         Exception: If no active pump session exists, or API fails
     """
-    if units is not None:
-        require_choice(units, VOLUME_UNITS, "units")
+    requested_units = optional_choice(units, VOLUME_UNITS, "units")
     _validate_amounts(left_amount, right_amount, total_amount)
     left, right, total = _side_amounts(left_amount, right_amount, total_amount)
 
@@ -257,7 +259,7 @@ async def complete_pump(
 
     timer = await get_pump_timer(api, child_uid)
     require_state(timer, ("running", "paused"), "pumping", "complete pumping")
-    units = units or timer.units or "ml"
+    volume_units: VolumeUnits = requested_units or (timer.units if timer else None) or "ml"
 
     await api.complete_pump(
         child_uid,
@@ -265,16 +267,16 @@ async def complete_pump(
         left_amount=left,
         right_amount=right,
         total_amount=total,
-        units=units,
+        units=volume_units,
         notes=notes,
     )
 
     amount = total if total is not None else left + right
     return {
         "success": True,
-        "message": f"Pumping session saved ({amount}{units}) for child {child_uid}",
+        "message": f"Pumping session saved ({amount}{volume_units}) for child {child_uid}",
         "total_amount": amount,
-        "units": units,
+        "units": volume_units,
         "timestamp": resolve_time(None, tz).isoformat(),
     }
 

@@ -1,6 +1,7 @@
 """Child management tools for Huckleberry MCP server."""
 
 from typing import Any, Dict, List, Optional
+
 from ..auth import get_authenticated_api
 from .errors import tool_errors
 

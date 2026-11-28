@@ -83,6 +83,7 @@ async def log_sleep(
             raise ValueError("duration_minutes must be positive")
         end_dt = start_dt + timedelta(minutes=duration_minutes)
     else:
+        assert end_time is not None  # checked above
         end_dt = parse_iso_datetime(end_time, tz)
         if end_dt <= start_dt:
             raise ValueError("end_time must be after start_time")

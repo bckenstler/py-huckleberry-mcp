@@ -1,20 +1,22 @@
 """Diaper and potty tracking tools for Huckleberry MCP server."""
 
 import typing
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from huckleberry_api.firebase_types import DiaperMode, PooColor, PooConsistency, PottyResult
 
 from ..auth import get_authenticated_api, get_user_timezone
-from ..utils import require_choice, resolve_date_range, resolve_time, timestamp_to_local_iso
+from ..utils import optional_choice, require_choice, resolve_date_range, resolve_time, timestamp_to_local_iso
 from .children import validate_child_uid
 from .errors import tool_errors
 
-DIAPER_MODES = typing.get_args(DiaperMode)
-AMOUNTS = ("little", "medium", "big")
-COLORS = typing.get_args(PooColor)
-CONSISTENCIES = typing.get_args(PooConsistency)
-POTTY_RESULTS = typing.get_args(PottyResult)
+Amount = Literal["little", "medium", "big"]
+
+DIAPER_MODES: tuple[DiaperMode, ...] = typing.get_args(DiaperMode)
+AMOUNTS: tuple[Amount, ...] = typing.get_args(Amount)
+COLORS: tuple[PooColor, ...] = typing.get_args(PooColor)
+CONSISTENCIES: tuple[PooConsistency, ...] = typing.get_args(PooConsistency)
+POTTY_RESULTS: tuple[PottyResult, ...] = typing.get_args(PottyResult)
 
 # Stored quantity values -> amount names (the app uses 0/50/100)
 _QUANTITY_NAMES = {0.0: "little", 50.0: "medium", 100.0: "big"}
@@ -26,16 +28,15 @@ def _validate_event_fields(
     poo_amount: Optional[str],
     color: Optional[str],
     consistency: Optional[str],
-) -> None:
-    require_choice(mode, DIAPER_MODES, "mode")
-    if pee_amount:
-        require_choice(pee_amount, AMOUNTS, "pee_amount")
-    if poo_amount:
-        require_choice(poo_amount, AMOUNTS, "poo_amount")
-    if color:
-        require_choice(color, COLORS, "color")
-    if consistency:
-        require_choice(consistency, CONSISTENCIES, "consistency")
+) -> Dict[str, Any]:
+    """Validate the shared diaper/potty fields; return them as library keyword arguments."""
+    return {
+        "mode": require_choice(mode, DIAPER_MODES, "mode"),
+        "pee_amount": optional_choice(pee_amount, AMOUNTS, "pee_amount"),
+        "poo_amount": optional_choice(poo_amount, AMOUNTS, "poo_amount"),
+        "color": optional_choice(color, COLORS, "color"),
+        "consistency": optional_choice(consistency, CONSISTENCIES, "consistency"),
+    }
 
 
 def _quantity_name(value) -> Optional[str]:
@@ -83,7 +84,7 @@ async def log_diaper(
         ValueError: If mode, color, consistency, or amount values are invalid
         Exception: When API fails
     """
-    _validate_event_fields(mode, pee_amount, poo_amount, color, consistency)
+    fields = _validate_event_fields(mode, pee_amount, poo_amount, color, consistency)
 
     await validate_child_uid(child_uid)
     api = await get_authenticated_api()
@@ -93,11 +94,7 @@ async def log_diaper(
     await api.log_diaper(
         child_uid,
         start_time=change_dt,
-        mode=mode,
-        pee_amount=pee_amount or None,
-        poo_amount=poo_amount or None,
-        color=color or None,
-        consistency=consistency or None,
+        **fields,
         diaper_rash=diaper_rash,
         notes=notes or None,
     )
@@ -156,8 +153,8 @@ async def log_potty(
         ValueError: If any value is invalid
         Exception: When API fails
     """
-    require_choice(how_it_happened, POTTY_RESULTS, "how_it_happened")
-    _validate_event_fields(mode, pee_amount, poo_amount, color, consistency)
+    result = require_choice(how_it_happened, POTTY_RESULTS, "how_it_happened")
+    fields = _validate_event_fields(mode, pee_amount, poo_amount, color, consistency)
 
     await validate_child_uid(child_uid)
     api = await get_authenticated_api()
@@ -167,12 +164,8 @@ async def log_potty(
     await api.log_potty(
         child_uid,
         start_time=event_dt,
-        mode=mode,
-        how_it_happened=how_it_happened,
-        pee_amount=pee_amount or None,
-        poo_amount=poo_amount or None,
-        color=color or None,
-        consistency=consistency or None,
+        how_it_happened=result,
+        **fields,
         notes=notes or None,
     )
 

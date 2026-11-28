@@ -1,6 +1,7 @@
 """Tests for utility functions."""
 
 from zoneinfo import ZoneInfo
+
 from huckleberry_mcp.utils import (
     iso_datetime_to_timestamp,
     timestamp_to_local_iso,
@@ -60,6 +61,7 @@ def test_parse_iso_datetime_z_suffix():
 
 def test_parse_iso_datetime_invalid():
     import pytest
+
     from huckleberry_mcp.utils import parse_iso_datetime
     with pytest.raises(ValueError, match="Invalid datetime"):
         parse_iso_datetime("yesterday-ish", None)
@@ -67,6 +69,7 @@ def test_parse_iso_datetime_invalid():
 
 def test_resolve_date_range_end_date_is_inclusive():
     from datetime import timedelta
+
     from huckleberry_mcp.utils import resolve_date_range
     tz = ZoneInfo("America/New_York")
     start, end = resolve_date_range("2025-03-01", "2025-03-01", tz, default_days=7)
@@ -76,6 +79,7 @@ def test_resolve_date_range_end_date_is_inclusive():
 
 def test_resolve_date_range_rejects_reversed_range():
     import pytest
+
     from huckleberry_mcp.utils import resolve_date_range
     with pytest.raises(ValueError, match="end_date"):
         resolve_date_range("2025-03-05", "2025-03-01", None, default_days=7)

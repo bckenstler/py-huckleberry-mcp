@@ -87,11 +87,13 @@ async def has_legacy_last_growth(api, child_uid: str) -> bool:
     return bool(_fixes_for((root.get("prefs") or {}).get("lastGrowthEntry")))
 
 
-async def health_error_message(child_uid: str, error: Exception) -> str:
+async def health_error_message(child_uid: str | None, error: Exception) -> str:
     """Append the repair hint to an error when legacy growth units are the likely cause."""
     message = str(error)
     if "lbs.oz" in message or "ft.in" in message:
         return message + REPAIR_HINT
+    if child_uid is None:
+        return message
     try:
         api = await get_authenticated_api()
         if await has_legacy_last_growth(api, child_uid):
