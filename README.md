@@ -300,6 +300,24 @@ async def my_new_tool(child_uid: str, data: str) -> Dict[str, Any]:
 
 ### Running Tests
 
+CI (`.github/workflows/ci.yml`) runs all of these on Linux and macOS for every PR, checks a
+plain `pip install`, and weekly re-runs the tests against the newest `huckleberry-api`
+release (ignoring the version pin) to catch breaking changes early.
+
+```bash
+uv sync --extra dev
+uv run ruff check src tests      # lint
+uv run mypy                      # type check against huckleberry-api's type hints
+uv run pytest -q                 # tests
+```
+
+Notable test suites:
+- `tests/test_timer_state_machine.py` - Hypothesis drives random sequences of timer
+  actions and checks every step against a model of valid transitions
+- `tests/test_properties.py` - property tests for timezones/DST, date ranges and units
+- `tests/test_schema_snapshot.py` - fails if any tool's MCP interface changes. If the
+  change is intended: `UPDATE_SNAPSHOTS=1 uv run pytest tests/test_schema_snapshot.py`
+
 Tests run the real `huckleberry-api` library against an in-memory Firestore fake
 (`tests/fake_firestore.py`), so they catch mismatches with the library's API and data
 model without touching a real account.
