@@ -27,6 +27,8 @@ EXPECTED_TOOLS = {
     # activity
     "log_activity", "start_activity", "pause_activity", "resume_activity",
     "complete_activity", "cancel_activity", "switch_activity", "get_activity_history",
+    # maintenance
+    "repair_growth_units",
 }
 
 

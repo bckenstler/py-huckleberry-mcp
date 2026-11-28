@@ -11,6 +11,7 @@ import operator
 
 from google.api_core.exceptions import NotFound
 from google.cloud.firestore import DELETE_FIELD
+from google.cloud.firestore_v1.field_path import parse_field_path
 
 _OPS = {
     "==": operator.eq,
@@ -83,7 +84,7 @@ class FakeDocumentReference:
             raise NotFound(f"No document to update: {self.path}")
         doc = self._db.docs[self.path]
         for dotted, value in data.items():
-            parts = dotted.split(".")
+            parts = parse_field_path(dotted)
             parent = doc
             for part in parts[:-1]:
                 parent = parent.setdefault(part, {})

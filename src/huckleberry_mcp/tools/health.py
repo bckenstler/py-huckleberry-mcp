@@ -3,11 +3,14 @@
 import typing
 from typing import Any, Dict, List, Optional
 
+from pydantic import ValidationError
+
 from huckleberry_api.firebase_types import MedicationUnits, TemperatureUnits
 
 from ..auth import get_authenticated_api, get_user_timezone
 from ..utils import require_choice, resolve_date_range, resolve_time, timestamp_to_local_iso
 from .children import validate_child_uid
+from .legacy import health_error_message
 
 TEMPERATURE_UNITS = typing.get_args(TemperatureUnits)
 MEDICINE_UNITS = typing.get_args(MedicationUnits)
@@ -68,10 +71,13 @@ async def log_temperature(
             "timestamp": timestamp_to_local_iso(measured_dt.timestamp(), tz),
         }
 
+    except ValidationError as e:
+        # Raised by huckleberry-api when stored data doesn't match its schema
+        raise Exception(f"Failed to log temperature: {await health_error_message(child_uid, e)}")
     except ValueError:
         raise
     except Exception as e:
-        raise Exception(f"Failed to log temperature: {str(e)}")
+        raise Exception(f"Failed to log temperature: {await health_error_message(child_uid, e)}")
 
 
 async def list_medicines(child_uid: str) -> List[Dict[str, Any]]:
@@ -191,10 +197,13 @@ async def log_medicine(
             "timestamp": timestamp_to_local_iso(given_dt.timestamp(), tz),
         }
 
+    except ValidationError as e:
+        # Raised by huckleberry-api when stored data doesn't match its schema
+        raise Exception(f"Failed to log medicine: {await health_error_message(child_uid, e)}")
     except ValueError:
         raise
     except Exception as e:
-        raise Exception(f"Failed to log medicine: {str(e)}")
+        raise Exception(f"Failed to log medicine: {await health_error_message(child_uid, e)}")
 
 
 async def get_health_history(

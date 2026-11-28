@@ -14,6 +14,7 @@ from huckleberry_mcp.tools.diaper import register_diaper_tools
 from huckleberry_mcp.tools.growth import register_growth_tools
 from huckleberry_mcp.tools.health import register_health_tools
 from huckleberry_mcp.tools.activity import register_activity_tools
+from huckleberry_mcp.tools.legacy import register_legacy_tools
 
 
 # Create FastMCP server instance
@@ -29,6 +30,7 @@ register_diaper_tools(mcp)
 register_growth_tools(mcp)
 register_health_tools(mcp)
 register_activity_tools(mcp)
+register_legacy_tools(mcp)
 
 
 async def main():

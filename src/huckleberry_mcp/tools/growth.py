@@ -2,9 +2,12 @@
 
 from typing import Any, Dict, List, Optional
 
+from pydantic import ValidationError
+
 from ..auth import get_authenticated_api, get_user_timezone
 from ..utils import require_choice, resolve_date_range, resolve_time, timestamp_to_local_iso
 from .children import validate_child_uid
+from .legacy import REPAIR_HINT, has_legacy_last_growth, health_error_message
 
 
 async def log_growth(
@@ -86,10 +89,13 @@ async def log_growth(
             "timestamp": timestamp_to_local_iso(measured_dt.timestamp(), tz),
         }
 
+    except ValidationError as e:
+        # Raised by huckleberry-api when stored data doesn't match its schema
+        raise Exception(f"Failed to log growth measurements: {await health_error_message(child_uid, e)}")
     except ValueError:
         raise
     except Exception as e:
-        raise Exception(f"Failed to log growth measurements: {str(e)}")
+        raise Exception(f"Failed to log growth measurements: {await health_error_message(child_uid, e)}")
 
 
 async def get_latest_growth(child_uid: str) -> Dict[str, Any]:
@@ -121,6 +127,8 @@ async def get_latest_growth(child_uid: str) -> Dict[str, Any]:
 
         growth = await api.get_latest_growth(child_uid)
 
+        if growth is None and await has_legacy_last_growth(api, child_uid):
+            raise Exception("Latest growth entry uses legacy unit codes." + REPAIR_HINT)
         if growth is None or (growth.weight is None and growth.height is None and growth.head is None):
             return {
                 "message": "No growth measurements found for this child"

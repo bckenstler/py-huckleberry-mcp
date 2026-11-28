@@ -10,13 +10,8 @@ echo ""
 
 # Check Python version
 echo "1. Checking Python version..."
-python3 --version
-if [ $? -eq 0 ]; then
-    echo "   ✅ Python 3 is installed"
-else
-    echo "   ❌ Python 3 is not installed"
-    exit 1
-fi
+echo "   This project needs Python 3.14+; uv downloads it automatically if missing."
+python3 --version 2>/dev/null || echo "   (no system python3 found - fine when using uv)"
 echo ""
 
 # Check uv installation
@@ -65,7 +60,13 @@ if [ -d ".venv" ]; then
 else
     echo "   ⚠️  Virtual environment not found"
     echo "   Creating virtual environment..."
-    uv sync
+fi
+uv sync --extra dev
+if uv run python -c "import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)"; then
+    echo "   ✅ Virtual environment uses Python $(uv run python -c 'import platform; print(platform.python_version())')"
+else
+    echo "   ❌ Virtual environment Python is older than 3.14"
+    exit 1
 fi
 echo ""
 
@@ -84,7 +85,7 @@ echo ""
 echo "6. Checking module imports..."
 uv run python -c "from huckleberry_mcp import server; print('✅ Server module imports successfully')"
 uv run python -c "from huckleberry_mcp import auth; print('✅ Auth module imports successfully')"
-uv run python -c "from huckleberry_mcp.tools import children, sleep, feeding, diaper, growth; print('✅ All tool modules import successfully')"
+uv run python -c "from huckleberry_mcp.tools import children, timers, sleep, feeding, pump, diaper, growth, health, activity; print('✅ All tool modules import successfully')"
 echo ""
 
 # Summary
