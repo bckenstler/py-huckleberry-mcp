@@ -1,202 +1,153 @@
-"""Tests for sleep tracking tools."""
+"""Tests for sleep tools, exercising the real huckleberry-api against the in-memory Firestore."""
+
+import time
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch, Mock
-from zoneinfo import ZoneInfo
+
 from huckleberry_mcp.tools import sleep
+from tests.conftest import CHILD
 
 
-@pytest.fixture
-def mock_api():
-    """Create a mock API instance."""
-    api = AsyncMock()
-    api.get_children = MagicMock(return_value=[{"uid": "child1", "name": "Alice"}])
-    api.start_sleep = MagicMock()  # Synchronous, not async
-    api.pause_sleep = MagicMock()  # Synchronous, not async
-    api.resume_sleep = MagicMock()  # Synchronous, not async
-    api.complete_sleep = MagicMock()  # Synchronous, not async
-    api.cancel_sleep = MagicMock()  # Synchronous, not async
-    api.get_sleep_intervals = MagicMock(return_value=[])  # Synchronous, not async
-    api._get_timezone_offset_minutes = MagicMock(return_value=-300.0)  # EST offset
-    api._timezone = ZoneInfo("America/New_York")  # EST/EDT timezone
-
-    # Mock Firestore client for log_sleep
-    mock_firestore = MagicMock()
-    mock_collection = MagicMock()
-    mock_document = MagicMock()
-    mock_intervals_collection = MagicMock()
-    mock_interval_doc = MagicMock()
-
-    # Setup chain: client.collection("sleep").document(child_uid)
-    mock_firestore.collection.return_value = mock_collection
-    mock_collection.document.return_value = mock_document
-
-    # Setup chain: sleep_ref.collection("intervals").document(interval_id)
-    mock_document.collection.return_value = mock_intervals_collection
-    mock_intervals_collection.document.return_value = mock_interval_doc
-
-    api._get_firestore_client = MagicMock(return_value=mock_firestore)
-
-    return api
+def _timer(db):
+    return (db.get(f"sleep/{CHILD}") or {}).get("timer")
 
 
-@pytest.mark.asyncio
-async def test_start_sleep_success(mock_api):
-    """Test starting a sleep session."""
-    with patch("huckleberry_mcp.tools.sleep.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        result = await sleep.start_sleep("child1")
-
-        assert result["success"] is True
-        assert "started" in result["message"].lower()
-        mock_api.start_sleep.assert_called_once_with("child1")
+def _intervals(db):
+    return db.subcollection(f"sleep/{CHILD}/intervals")
 
 
-@pytest.mark.asyncio
-async def test_pause_sleep_success(mock_api):
-    """Test pausing a sleep session."""
-    with patch("huckleberry_mcp.tools.sleep.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
+async def test_full_timer_lifecycle(api, db):
+    result = await sleep.start_sleep(CHILD)
+    assert result["success"] is True and "started" in result["message"]
+    assert _timer(db)["active"] is True and _timer(db)["paused"] is False
 
-        result = await sleep.pause_sleep("child1")
+    await sleep.pause_sleep(CHILD)
+    assert _timer(db)["paused"] is True
 
-        assert result["success"] is True
-        assert "paused" in result["message"].lower()
-        mock_api.pause_sleep.assert_called_once_with("child1")
+    await sleep.resume_sleep(CHILD)
+    assert _timer(db)["paused"] is False
 
-
-@pytest.mark.asyncio
-async def test_resume_sleep_success(mock_api):
-    """Test resuming a paused sleep session."""
-    with patch("huckleberry_mcp.tools.sleep.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        result = await sleep.resume_sleep("child1")
-
-        assert result["success"] is True
-        assert "resumed" in result["message"].lower()
-        mock_api.resume_sleep.assert_called_once_with("child1")
+    await sleep.complete_sleep(CHILD)
+    assert _timer(db)["active"] is False
+    assert len(_intervals(db)) == 1
 
 
-@pytest.mark.asyncio
-async def test_complete_sleep_success(mock_api):
-    """Test completing a sleep session."""
-    with patch("huckleberry_mcp.tools.sleep.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        result = await sleep.complete_sleep("child1")
-
-        assert result["success"] is True
-        assert "completed" in result["message"].lower()
-        mock_api.complete_sleep.assert_called_once_with("child1")
+async def test_start_with_start_time_records_it(api, db):
+    await sleep.start_sleep(CHILD, start_time="2026-01-10T13:00:00")
+    # 13:00 EST == 18:00 UTC
+    assert _timer(db)["timerStartTime"] == pytest.approx(1768068000 * 1000)
 
 
-@pytest.mark.asyncio
-async def test_cancel_sleep_success(mock_api):
-    """Test cancelling a sleep session."""
-    with patch("huckleberry_mcp.tools.sleep.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        result = await sleep.cancel_sleep("child1")
-
-        assert result["success"] is True
-        assert "cancelled" in result["message"].lower()
-        mock_api.cancel_sleep.assert_called_once_with("child1")
+async def test_start_when_active_without_start_time_fails(api, db):
+    await sleep.start_sleep(CHILD)
+    with pytest.raises(Exception, match="already running"):
+        await sleep.start_sleep(CHILD)
 
 
-@pytest.mark.asyncio
-async def test_get_sleep_history(mock_api):
-    """Test getting sleep history."""
-    # Mock get_sleep_intervals to return intervals with 'start', 'end', 'duration'
-    # Backend returns duration in seconds
-    mock_api.get_sleep_intervals = MagicMock(return_value=[
-        {
-            "start": 1704103200,  # Unix timestamp
-            "end": 1704110400,
-            "duration": 120  # Backend returns seconds
-        }
-    ])
-
-    with patch("huckleberry_mcp.tools.sleep.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        result = await sleep.get_sleep_history("child1", "2024-01-01", "2024-01-02")
-
-        assert len(result) == 1
-        assert result[0]["duration_minutes"] == 2  # 120 seconds / 60 = 2 minutes
+async def test_start_when_active_with_start_time_adjusts(api, db):
+    await sleep.start_sleep(CHILD)
+    result = await sleep.start_sleep(CHILD, start_time="2026-01-10T13:00:00")
+    assert "adjusted" in result["message"]
+    assert _timer(db)["timerStartTime"] == pytest.approx(1768068000 * 1000)
 
 
-@pytest.mark.asyncio
-async def test_log_sleep_with_duration(mock_api):
-    """Test logging sleep with duration_minutes."""
-    with patch("huckleberry_mcp.tools.sleep.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        result = await sleep.log_sleep(
-            "child1",
-            start_time="2024-01-01T14:00:00Z",
-            duration_minutes=90
-        )
-
-        assert result["success"] is True
-        assert result["duration_minutes"] == 90
-        assert "start_time" in result
-        assert "end_time" in result
-        assert "interval_id" in result
+@pytest.mark.parametrize("func,match", [
+    (sleep.pause_sleep, "no active sleep session"),
+    (sleep.resume_sleep, "no active sleep session"),
+    (sleep.complete_sleep, "no active sleep session"),
+    (sleep.cancel_sleep, "no active sleep session"),
+])
+async def test_transitions_without_session_fail(api, db, func, match):
+    with pytest.raises(Exception, match=match):
+        await func(CHILD)
+    assert _intervals(db) == []
 
 
-@pytest.mark.asyncio
-async def test_log_sleep_with_end_time(mock_api):
-    """Test logging sleep with end_time."""
-    with patch("huckleberry_mcp.tools.sleep.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        result = await sleep.log_sleep(
-            "child1",
-            start_time="2024-01-01T14:00:00Z",
-            end_time="2024-01-01T15:30:00Z"
-        )
-
-        assert result["success"] is True
-        assert result["duration_minutes"] == 90
-        assert "interval_id" in result
+async def test_resume_when_running_fails(api, db):
+    await sleep.start_sleep(CHILD)
+    with pytest.raises(Exception, match="running, not paused"):
+        await sleep.resume_sleep(CHILD)
 
 
-@pytest.mark.asyncio
-async def test_log_sleep_no_duration_or_end_time(mock_api):
-    """Test logging sleep without duration or end_time raises error."""
-    with patch("huckleberry_mcp.tools.sleep.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        with pytest.raises(ValueError, match="Either end_time or duration_minutes must be provided"):
-            await sleep.log_sleep("child1", start_time="2024-01-01T14:00:00Z")
+async def test_pause_when_paused_fails(api, db):
+    await sleep.start_sleep(CHILD)
+    await sleep.pause_sleep(CHILD)
+    with pytest.raises(Exception, match="is paused"):
+        await sleep.pause_sleep(CHILD)
 
 
-@pytest.mark.asyncio
-async def test_log_sleep_both_duration_and_end_time(mock_api):
-    """Test logging sleep with both duration and end_time raises error."""
-    with patch("huckleberry_mcp.tools.sleep.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
-
-        with pytest.raises(ValueError, match="Provide either end_time or duration_minutes, not both"):
-            await sleep.log_sleep(
-                "child1",
-                start_time="2024-01-01T14:00:00Z",
-                end_time="2024-01-01T15:30:00Z",
-                duration_minutes=90
-            )
+async def test_cancel_discards(api, db):
+    await sleep.start_sleep(CHILD)
+    await sleep.cancel_sleep(CHILD)
+    assert _timer(db)["active"] is False
+    assert _intervals(db) == []
 
 
-@pytest.mark.asyncio
-async def test_log_sleep_end_before_start(mock_api):
-    """Test logging sleep with end_time before start_time raises error."""
-    with patch("huckleberry_mcp.tools.sleep.get_authenticated_api", return_value=mock_api), \
-         patch("huckleberry_mcp.tools.children.get_authenticated_api", return_value=mock_api):
+async def test_complete_with_explicit_times(api, db):
+    await sleep.start_sleep(CHILD)
+    await sleep.complete_sleep(CHILD, start_time="2026-01-10T13:00:00", end_time="2026-01-10T14:30:00")
+    [interval] = _intervals(db)
+    assert interval["start"] == 1768068000
+    assert interval["duration"] == 90 * 60
 
-        with pytest.raises(ValueError, match="end_time must be after start_time"):
-            await sleep.log_sleep(
-                "child1",
-                start_time="2024-01-01T15:00:00Z",
-                end_time="2024-01-01T14:00:00Z"
-            )
+
+async def test_log_sleep_with_duration(api, db):
+    result = await sleep.log_sleep(CHILD, start_time="2026-01-10T13:00:00", duration_minutes=45, notes="crib")
+    assert result["duration_minutes"] == 45
+    assert result["start_time"] == "2026-01-10T13:00:00-05:00"
+    assert result["end_time"] == "2026-01-10T13:45:00-05:00"
+    [interval] = _intervals(db)
+    assert interval["start"] == 1768068000 and interval["duration"] == 45 * 60
+    assert interval["details"]["notes"] == "crib"
+    assert db.get(f"sleep/{CHILD}")["prefs"]["lastSleep"]["duration"] == 45 * 60
+
+
+async def test_log_sleep_with_end_time(api, db):
+    result = await sleep.log_sleep(CHILD, start_time="2026-01-10T13:00:00", end_time="2026-01-10T15:00:00")
+    assert result["duration_minutes"] == 120
+
+
+@pytest.mark.parametrize("kwargs,match", [
+    ({}, "Either end_time or duration_minutes"),
+    ({"end_time": "2026-01-10T15:00:00", "duration_minutes": 5}, "not both"),
+    ({"end_time": "2026-01-10T12:00:00"}, "after start_time"),
+    ({"duration_minutes": 0}, "positive"),
+])
+async def test_log_sleep_validation(api, db, kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        await sleep.log_sleep(CHILD, start_time="2026-01-10T13:00:00", **kwargs)
+    assert _intervals(db) == []
+
+
+async def test_invalid_child(api):
+    with pytest.raises(ValueError, match="Invalid child_uid"):
+        await sleep.start_sleep("nope")
+
+
+async def test_history_round_trip_and_inclusive_end_date(api, db):
+    await sleep.log_sleep(CHILD, start_time="2026-01-11T20:00:00", duration_minutes=600)
+    await sleep.log_sleep(CHILD, start_time="2026-01-10T13:00:00", duration_minutes=60)
+    await sleep.log_sleep(CHILD, start_time="2026-01-12T13:00:00", duration_minutes=60)
+
+    history = await sleep.get_sleep_history(CHILD, start_date="2026-01-10", end_date="2026-01-11")
+    assert [h["start_time"] for h in history] == [
+        "2026-01-10T13:00:00-05:00",
+        "2026-01-11T20:00:00-05:00",
+    ]
+    assert history[1]["end_time"] == "2026-01-12T06:00:00-05:00"
+    assert history[1]["duration_minutes"] == 600
+
+
+async def test_history_default_range(api, db):
+    await sleep.log_sleep(CHILD, start_time=_iso_hours_ago(3), duration_minutes=30)
+    assert len(await sleep.get_sleep_history(CHILD)) == 1
+
+
+async def test_history_bad_date(api):
+    with pytest.raises(ValueError, match="start_date"):
+        await sleep.get_sleep_history(CHILD, start_date="Jan 5")
+
+
+def _iso_hours_ago(hours: float) -> str:
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(time.time() - hours * 3600, tz=timezone.utc).isoformat()

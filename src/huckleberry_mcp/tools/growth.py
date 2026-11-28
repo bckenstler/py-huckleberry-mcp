@@ -1,12 +1,10 @@
 """Growth tracking tools for Huckleberry MCP server."""
 
-import time
-import uuid
 from typing import Any, Dict, List, Optional
-from datetime import datetime, timezone, timedelta
-from ..auth import get_authenticated_api
+
+from ..auth import get_authenticated_api, get_user_timezone
+from ..utils import require_choice, resolve_date_range, resolve_time, timestamp_to_local_iso
 from .children import validate_child_uid
-from ..utils import iso_to_timestamp, iso_datetime_to_timestamp, timestamp_to_local_iso
 
 
 async def log_growth(
@@ -41,97 +39,42 @@ async def log_growth(
         - timestamp (str): Logged time in local ISO format
 
     Raises:
-        ValueError: If units is invalid or no measurements provided
+        ValueError: If units is invalid, no measurements provided, or a measurement is not positive
         Exception: When API fails
     """
     try:
-        await validate_child_uid(child_uid)
+        require_choice(units, ("imperial", "metric"), "units")
 
-        if units not in ["imperial", "metric"]:
-            raise ValueError(
-                f"Invalid units '{units}'. Must be 'imperial' or 'metric'."
-            )
-
-        if not any([weight, height, head]):
+        provided = {k: v for k, v in (("weight", weight), ("height", height), ("head", head)) if v is not None}
+        if not provided:
             raise ValueError(
                 "At least one measurement (weight, height, or head) must be provided."
             )
+        for name, value in provided.items():
+            if value <= 0:
+                raise ValueError(f"{name} must be a positive number")
 
+        await validate_child_uid(child_uid)
         api = await get_authenticated_api()
+        tz = get_user_timezone()
+        measured_dt = resolve_time(timestamp, tz)
 
-        # Determine timestamp to use
-        if timestamp:
-            user_timezone = api._timezone
-            measurement_time = iso_datetime_to_timestamp(timestamp, user_timezone)
-        else:
-            measurement_time = time.time()
-
-        # Access Firestore client directly for custom timestamp support
-        client = api._get_firestore_client()
-        health_ref = client.collection("health").document(child_uid)
-
-        # Create interval ID (timestamp in ms + random suffix)
-        interval_timestamp_ms = int(measurement_time * 1000)
-        interval_id = f"{interval_timestamp_ms}-{uuid.uuid4().hex[:20]}"
-
-        # Build growth entry matching Huckleberry app structure
-        growth_entry = {
-            "_id": interval_id,
-            "type": "health",
-            "mode": "growth",
-            "start": measurement_time,
-            "lastUpdated": measurement_time,
-            "offset": api._get_timezone_offset_minutes(),
-            "isNight": False,
-            "multientry_key": None,
-        }
-
-        # Add measurements with proper unit fields
-        if units == "metric":
-            if weight is not None:
-                growth_entry["weight"] = float(weight)
-                growth_entry["weightUnits"] = "kg"
-            if height is not None:
-                growth_entry["height"] = float(height)
-                growth_entry["heightUnits"] = "cm"
-            if head is not None:
-                growth_entry["head"] = float(head)
-                growth_entry["headUnits"] = "hcm"
-        else:  # imperial
-            if weight is not None:
-                growth_entry["weight"] = float(weight)
-                growth_entry["weightUnits"] = "lbs"
-            if height is not None:
-                growth_entry["height"] = float(height)
-                growth_entry["heightUnits"] = "in"
-            if head is not None:
-                growth_entry["head"] = float(head)
-                growth_entry["headUnits"] = "hin"
-
-        # Create interval document in health/{child_uid}/data subcollection
-        health_data_ref = health_ref.collection("data").document(interval_id)
-        health_data_ref.set(growth_entry)
-
-        # Update prefs.lastGrowthEntry and timestamps
-        health_ref.update({
-            "prefs.lastGrowthEntry": growth_entry,
-            "prefs.timestamp": {"seconds": measurement_time},
-            "prefs.local_timestamp": measurement_time,
-        })
+        await api.log_growth(
+            child_uid,
+            start_time=measured_dt,
+            weight=weight,
+            height=height,
+            head=head,
+            units=units,
+        )
 
         measurements = []
         if weight is not None:
-            unit = "lbs" if units == "imperial" else "kg"
-            measurements.append(f"weight: {weight}{unit}")
+            measurements.append(f"weight: {weight}{'lbs' if units == 'imperial' else 'kg'}")
         if height is not None:
-            unit = "in" if units == "imperial" else "cm"
-            measurements.append(f"height: {height}{unit}")
+            measurements.append(f"height: {height}{'in' if units == 'imperial' else 'cm'}")
         if head is not None:
-            unit = "in" if units == "imperial" else "cm"
-            measurements.append(f"head: {head}{unit}")
-
-        # Get user's timezone for response
-        user_timezone = api._timezone
+            measurements.append(f"head: {head}{'in' if units == 'imperial' else 'cm'}")
 
         return {
             "success": True,
@@ -140,10 +83,10 @@ async def log_growth(
             "height": height,
             "head": head,
             "units": units,
-            "timestamp": timestamp_to_local_iso(measurement_time, user_timezone)
+            "timestamp": timestamp_to_local_iso(measured_dt.timestamp(), tz),
         }
 
-    except ValueError as e:
+    except ValueError:
         raise
     except Exception as e:
         raise Exception(f"Failed to log growth measurements: {str(e)}")
@@ -161,10 +104,10 @@ async def get_latest_growth(child_uid: str) -> Dict[str, Any]:
         - weight (float | None): Latest weight value
         - height (float | None): Latest height value
         - head (float | None): Latest head circumference
-        - weight_units (str | None): Units for weight ("lbs" or "kg")
-        - height_units (str | None): Units for height ("in" or "cm")
-        - head_units (str | None): Units for head circumference
-        - timestamp (str | None): Measurement time in local ISO format
+        - weight_units (str | None): "kg" or "lbs.oz" (imperial)
+        - height_units (str | None): "cm" or "ft.in" (imperial)
+        - head_units (str | None): "hcm" (cm) or "hin" (inches)
+        - timestamp (str): Measurement time in local ISO format
 
         OR when no measurements exist:
         - message (str): "No growth measurements found for this child"
@@ -176,31 +119,27 @@ async def get_latest_growth(child_uid: str) -> Dict[str, Any]:
         await validate_child_uid(child_uid)
         api = await get_authenticated_api()
 
-        growth_data = api.get_growth_data(child_uid)
+        growth = await api.get_latest_growth(child_uid)
 
-        if not growth_data.get("weight") and not growth_data.get("height") and not growth_data.get("head"):
+        if growth is None or (growth.weight is None and growth.height is None and growth.head is None):
             return {
                 "message": "No growth measurements found for this child"
             }
 
-        # Convert timestamp to user's timezone if available
-        timestamp_sec = growth_data.get("timestamp_sec")
-        timestamp_str = None
-        if timestamp_sec:
-            timestamp_str = timestamp_to_local_iso(timestamp_sec, api._timezone)
-
         return {
-            "weight": growth_data.get("weight"),
-            "height": growth_data.get("height"),
-            "head": growth_data.get("head"),
-            "weight_units": growth_data.get("weight_units"),
-            "height_units": growth_data.get("height_units"),
-            "head_units": growth_data.get("head_units"),
-            "timestamp": timestamp_str,
+            "weight": growth.weight,
+            "height": growth.height,
+            "head": growth.head,
+            "weight_units": growth.weightUnits,
+            "height_units": growth.heightUnits,
+            "head_units": growth.headUnits,
+            "timestamp": timestamp_to_local_iso(growth.start, get_user_timezone()),
         }
 
+    except ValueError:
+        raise
     except Exception as e:
-        raise Exception(f"Failed to get latest growth measurements: {str(e)}")
+        raise Exception(f"Failed to get latest growth: {str(e)}")
 
 
 async def get_growth_history(
@@ -214,53 +153,44 @@ async def get_growth_history(
     Args:
         child_uid: The child's unique identifier (from list_children)
         start_date: Start date in ISO format (YYYY-MM-DD), defaults to 30 days ago
-        end_date: End date in ISO format (YYYY-MM-DD), defaults to today
+        end_date: End date in ISO format (YYYY-MM-DD, inclusive), defaults to now
 
     Returns:
-        List of dicts, each containing:
+        List of dicts sorted by time, each containing:
         - timestamp (str): Measurement time in local ISO format
-        - weight (float | None): Weight value if recorded, None otherwise
-        - height (float | None): Height value if recorded, None otherwise
-        - head (float | None): Head circumference if recorded, None otherwise
+        - weight (float | None), height (float | None), head (float | None)
+        - weight_units (str | None), height_units (str | None), head_units (str | None)
 
     Raises:
+        ValueError: If a date is malformed
         Exception: When API fails
     """
     try:
         await validate_child_uid(child_uid)
         api = await get_authenticated_api()
+        tz = get_user_timezone()
+        range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=30)
 
-        # Get user's timezone for proper date interpretation
-        user_timezone = api._timezone
-
-        # Default to last 30 days if no dates provided
-        if not start_date:
-            start_timestamp = int((datetime.now(timezone.utc) - timedelta(days=30)).timestamp())
-        else:
-            start_timestamp = iso_to_timestamp(start_date, user_timezone)
-
-        if not end_date:
-            end_timestamp = int(datetime.now(timezone.utc).timestamp())
-        else:
-            end_timestamp = iso_to_timestamp(end_date, user_timezone)
-
-        # Use get_health_entries which returns growth/health measurements
-        entries = api.get_health_entries(child_uid, start_timestamp, end_timestamp)
+        entries = await api.list_health_entries(child_uid, range_start, range_end)
 
         result = []
-        for entry in entries:
-            # Convert timestamp to ISO format in user's timezone
-            timestamp = timestamp_to_local_iso(entry["start"], user_timezone)
-
+        for entry in sorted(entries, key=lambda e: float(e.start)):
+            if entry.mode != "growth":
+                continue
             result.append({
-                "timestamp": timestamp,
-                "weight": entry.get("weight"),
-                "height": entry.get("height"),
-                "head": entry.get("head"),
+                "timestamp": timestamp_to_local_iso(entry.start, tz),
+                "weight": entry.weight,
+                "height": entry.height,
+                "head": entry.head,
+                "weight_units": entry.weightUnits,
+                "height_units": entry.heightUnits,
+                "head_units": entry.headUnits,
             })
 
         return result
 
+    except ValueError:
+        raise
     except Exception as e:
         raise Exception(f"Failed to get growth history: {str(e)}")
 
