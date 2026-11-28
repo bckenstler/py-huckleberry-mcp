@@ -41,6 +41,20 @@ async def _read_document(api, collection: str, child_uid: str, model):
     return model.model_validate(snapshot.to_dict() or {})
 
 
+async def ensure_tracker_document(api, collection: str, child_uid: str) -> None:
+    """Create an empty tracker root document (e.g. pump/{child_uid}) if it doesn't exist.
+
+    Some library writes save the history row first and then call update() on the
+    root document, which fails with NotFound for a child who has never used that
+    tracker in the app - leaving a half-written entry that a retry would duplicate.
+    """
+    client = await api._get_firestore_client()
+    ref = client.collection(collection).document(child_uid)
+    snapshot = await ref.get(timeout=10.0)
+    if not snapshot.exists:
+        await ref.set({}, merge=True)
+
+
 async def get_sleep_timer(api, child_uid: str):
     """Return the sleep timer model (or None)."""
     doc = await api.get_sleep(child_uid)
@@ -136,7 +150,9 @@ async def get_active_timers(child_uid: str) -> Dict[str, Any]:
             start = feed.feedStartTime or feed.timerStartTime
             feed_info.update({
                 "start_time": timestamp_to_local_iso(start, tz) if start else None,
-                "active_side": feed.activeSide if feed.activeSide in ("left", "right") else None,
+                "active_side": next(
+                    (s for s in (feed.activeSide, feed.lastSide) if s in ("left", "right")), None
+                ),
                 "left_duration_minutes": int((feed.leftDuration or 0) // 60),
                 "right_duration_minutes": int((feed.rightDuration or 0) // 60),
             })

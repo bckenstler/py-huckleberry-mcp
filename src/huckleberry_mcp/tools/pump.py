@@ -23,7 +23,7 @@ from ..utils import (
     timestamp_to_local_iso,
 )
 from .children import validate_child_uid
-from .timers import get_pump_timer, require_state, timer_state
+from .timers import ensure_tracker_document, get_pump_timer, require_state, timer_state
 
 VOLUME_UNITS = ("oz", "ml")
 
@@ -99,6 +99,7 @@ async def log_pump(
         api = await get_authenticated_api()
         tz = get_user_timezone()
         start_dt = resolve_time(start_time, tz)
+        await ensure_tracker_document(api, "pump", child_uid)
 
         await api.log_pump(
             child_uid,
@@ -237,7 +238,7 @@ async def complete_pump(
     left_amount: Optional[float] = None,
     right_amount: Optional[float] = None,
     total_amount: Optional[float] = None,
-    units: str = "oz",
+    units: Optional[str] = None,
     notes: Optional[str] = None,
     end_time: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -251,7 +252,7 @@ async def complete_pump(
         left_amount: Amount pumped from the left side
         right_amount: Amount pumped from the right side
         total_amount: Total amount pumped (alternative to per-side amounts)
-        units: "oz" (default) or "ml"
+        units: "oz" or "ml" (defaults to the units set on the timer, else "ml")
         notes: Optional notes
         end_time: Optional corrected end time in ISO format (defaults to pause time or now)
 
@@ -263,7 +264,8 @@ async def complete_pump(
         Exception: If no active pump session exists, or API fails
     """
     try:
-        require_choice(units, VOLUME_UNITS, "units")
+        if units is not None:
+            require_choice(units, VOLUME_UNITS, "units")
         _validate_amounts(left_amount, right_amount, total_amount)
         left, right, total = _side_amounts(left_amount, right_amount, total_amount)
 
@@ -272,7 +274,9 @@ async def complete_pump(
         tz = get_user_timezone()
         end_dt = parse_iso_datetime(end_time, tz) if end_time else None
 
-        require_state(await get_pump_timer(api, child_uid), ("running", "paused"), "pumping", "complete pumping")
+        timer = await get_pump_timer(api, child_uid)
+        require_state(timer, ("running", "paused"), "pumping", "complete pumping")
+        units = units or timer.units or "ml"
 
         await api.complete_pump(
             child_uid,
@@ -348,8 +352,9 @@ async def get_pump_history(
         List of dicts sorted by time, each containing:
         - start_time (str): Session start in local ISO format
         - duration_minutes (int): Session length in minutes (0 if not recorded)
-        - left_amount (float | None), right_amount (float | None)
-        - total_amount (float): Sum of both sides
+        - left_amount (float | None), right_amount (float | None): Per-side amounts
+          (None when only a total was recorded)
+        - total_amount (float): Total amount pumped
         - units (str): "oz" or "ml"
         - notes (str | None)
 
@@ -367,11 +372,12 @@ async def get_pump_history(
 
         result = []
         for interval in sorted(intervals, key=lambda i: float(i.start)):
+            per_side = interval.entryMode == "leftright"
             result.append({
                 "start_time": timestamp_to_local_iso(interval.start, tz),
                 "duration_minutes": seconds_to_minutes(interval.duration),
-                "left_amount": interval.leftAmount,
-                "right_amount": interval.rightAmount,
+                "left_amount": interval.leftAmount if per_side else None,
+                "right_amount": interval.rightAmount if per_side else None,
                 "total_amount": float(interval.leftAmount or 0) + float(interval.rightAmount or 0),
                 "units": interval.units,
                 "notes": interval.notes,

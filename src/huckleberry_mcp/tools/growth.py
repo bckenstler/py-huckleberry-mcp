@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from ..auth import get_authenticated_api, get_user_timezone
 from ..utils import require_choice, resolve_date_range, resolve_time, timestamp_to_local_iso
 from .children import validate_child_uid
+from .timers import ensure_tracker_document
 from .legacy import REPAIR_HINT, has_legacy_last_growth, health_error_message
 
 
@@ -61,6 +62,7 @@ async def log_growth(
         api = await get_authenticated_api()
         tz = get_user_timezone()
         measured_dt = resolve_time(timestamp, tz)
+        await ensure_tracker_document(api, "health", child_uid)
 
         await api.log_growth(
             child_uid,

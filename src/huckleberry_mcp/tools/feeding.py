@@ -9,7 +9,8 @@ Valid operations by state:
   start_time is given, in which case the active session's start is moved)
 - pause_feeding: RUNNING -> PAUSED (fails if not running)
 - resume_feeding: PAUSED -> RUNNING (fails if not paused)
-- switch_feeding_side: RUNNING/PAUSED -> same state (fails if no active session)
+- switch_feeding_side: RUNNING/PAUSED -> same state (fails if no active session;
+  a paused session stays paused)
 - complete_feeding: RUNNING/PAUSED -> saved to history (fails if no active session)
 - cancel_feeding: RUNNING/PAUSED -> discarded (fails if no active session)
 
@@ -356,8 +357,8 @@ async def switch_feeding_side(child_uid: str) -> Dict[str, Any]:
     """
     Switch between left and right breast during breastfeeding.
 
-    Toggles from left to right or right to left. The timer continues running
-    on the new side.
+    Toggles from left to right or right to left. A running timer continues on the
+    new side; a paused timer stays paused (resume_feeding resumes on the new side).
 
     Args:
         child_uid: The child's unique identifier (from list_children)
@@ -384,12 +385,16 @@ async def switch_feeding_side(child_uid: str) -> Dict[str, Any]:
 
         current = timer.activeSide or timer.lastSide or "left"
         new_side = "right" if current == "left" else "left"
+        was_paused = timer.paused
 
         await api.switch_nursing_side(child_uid)
+        if was_paused:
+            # The library always resumes on switch; keep the session paused as requested.
+            await api.pause_nursing(child_uid)
 
         return {
             "success": True,
-            "message": f"Switched feeding side to {new_side}",
+            "message": f"Switched feeding side to {new_side}" + (" (still paused)" if was_paused else ""),
             "side": new_side,
             "timestamp": resolve_time(None, get_user_timezone()).isoformat(),
         }
@@ -435,7 +440,11 @@ async def complete_feeding(
         start_dt = parse_iso_datetime(start_time, tz) if start_time else None
         end_dt = parse_iso_datetime(end_time, tz) if end_time else None
 
-        require_state(await get_nursing_timer(api, child_uid), ("running", "paused"), "feeding", "complete feeding")
+        timer = await get_nursing_timer(api, child_uid)
+        require_state(timer, ("running", "paused"), "feeding", "complete feeding")
+        if not timer.timerStartTime:
+            # The library would silently skip saving such a session
+            raise Exception("The active feeding session has no recorded start time; cancel it and log it with log_breastfeeding")
 
         await api.complete_nursing(child_uid, start_time=start_dt, end_time=end_dt)
 
@@ -510,12 +519,13 @@ async def get_feeding_history(
         - mode (str): "breast", "bottle" or "solids"
         - start_time (str): Feeding start time in local ISO format
         - notes (str | None): Notes if recorded
+        - left_duration_minutes, right_duration_minutes (int for breast entries, None otherwise)
         Breast entries also have:
-        - left_duration_minutes (int), right_duration_minutes (int), last_side (str)
+        - last_side (str)
         Bottle entries also have:
         - amount (float | None), units (str), bottle_type (str)
         Solids entries also have:
-        - foods (list[str]): Food names, reactions (list[str]): e.g. ["LOVED"]
+        - foods (list[str]): Food names (alphabetical), reactions (list[str]): e.g. ["LOVED"]
 
     Raises:
         ValueError: If a date is malformed
@@ -535,6 +545,8 @@ async def get_feeding_history(
                 "mode": interval.mode,
                 "start_time": timestamp_to_local_iso(interval.start, tz),
                 "notes": interval.notes,
+                "left_duration_minutes": None,
+                "right_duration_minutes": None,
             }
             if interval.mode == "breast":
                 entry.update({
@@ -550,8 +562,8 @@ async def get_feeding_history(
                 })
             elif interval.mode == "solids":
                 entry.update({
-                    "foods": [food.created_name for food in (interval.foods or {}).values()],
-                    "reactions": [r for r, on in (interval.reactions or {}).items() if on],
+                    "foods": sorted(food.created_name for food in (interval.foods or {}).values()),
+                    "reactions": sorted(r for r, on in (interval.reactions or {}).items() if on),
                 })
             result.append(entry)
 

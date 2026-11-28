@@ -4,14 +4,23 @@ Supports exactly what huckleberry-api uses: document get/set(merge)/update
 (dotted paths, DELETE_FIELD), subcollections, and simple where/order_by
 queries streamed asynchronously. Lets the tests run the real library code
 instead of mocking its methods.
+
+Writes go through the real google-cloud-firestore client's write builders
+(``_helpers.pbs_for_set_with_merge`` / ``pbs_for_set_no_merge`` /
+``pbs_for_update``), so invalid writes raise the same errors the real client
+would, and the resulting update mask is applied the way the server applies it
+(e.g. merging an empty map replaces the field). Data round-trips through
+protobuf encoding, so map ordering is not preserved - as in production.
 """
 
 import copy
 import operator
 
 from google.api_core.exceptions import NotFound
-from google.cloud.firestore import DELETE_FIELD
-from google.cloud.firestore_v1.field_path import parse_field_path
+from google.cloud.firestore_v1 import _helpers
+from google.cloud.firestore_v1.field_path import FieldPath
+
+_DOC_PREFIX = "projects/fake/databases/(default)/documents/"
 
 _OPS = {
     "==": operator.eq,
@@ -23,20 +32,27 @@ _OPS = {
 }
 
 
-def _deep_merge(target: dict, data: dict) -> None:
-    for key, value in data.items():
-        if value is DELETE_FIELD:
-            target.pop(key, None)
-        elif isinstance(value, dict) and isinstance(target.get(key), dict):
-            _deep_merge(target[key], value)
+def _apply_write(doc: dict, write) -> None:
+    """Apply a Write protobuf's update_mask to a stored document, like the server does."""
+    fields = _helpers.decode_dict(write.update.fields, None)
+    for path in write.update_mask.field_paths:
+        parts = FieldPath.from_api_repr(path).parts
+        source, present = fields, True
+        for part in parts:
+            if isinstance(source, dict) and part in source:
+                source = source[part]
+            else:
+                present = False
+                break
+        target = doc
+        for part in parts[:-1]:
+            if not isinstance(target.get(part), dict):
+                target[part] = {}
+            target = target[part]
+        if present:
+            target[parts[-1]] = copy.deepcopy(source)
         else:
-            target[key] = copy.deepcopy(_strip_sentinels(value))
-
-
-def _strip_sentinels(value):
-    if isinstance(value, dict):
-        return {k: _strip_sentinels(v) for k, v in value.items() if v is not DELETE_FIELD}
-    return value
+            target.pop(parts[-1], None)
 
 
 def _get_path(data: dict, dotted: str):
@@ -74,24 +90,19 @@ class FakeDocumentReference:
         return FakeSnapshot(self.id, self._db.docs.get(self.path))
 
     async def set(self, data: dict, merge: bool = False) -> None:
-        if merge and self.path in self._db.docs:
-            _deep_merge(self._db.docs[self.path], data)
+        name = _DOC_PREFIX + self.path
+        if merge:
+            [write] = _helpers.pbs_for_set_with_merge(name, data, merge)
+            _apply_write(self._db.docs.setdefault(self.path, {}), write)
         else:
-            self._db.docs[self.path] = copy.deepcopy(_strip_sentinels(data))
+            [write] = _helpers.pbs_for_set_no_merge(name, data)
+            self._db.docs[self.path] = _helpers.decode_dict(write.update.fields, None)
 
     async def update(self, data: dict) -> None:
+        [write] = _helpers.pbs_for_update(_DOC_PREFIX + self.path, data, None)
         if self.path not in self._db.docs:
             raise NotFound(f"No document to update: {self.path}")
-        doc = self._db.docs[self.path]
-        for dotted, value in data.items():
-            parts = parse_field_path(dotted)
-            parent = doc
-            for part in parts[:-1]:
-                parent = parent.setdefault(part, {})
-            if value is DELETE_FIELD:
-                parent.pop(parts[-1], None)
-            else:
-                parent[parts[-1]] = copy.deepcopy(_strip_sentinels(value))
+        _apply_write(self._db.docs[self.path], write)
 
 
 class FakeQuery:

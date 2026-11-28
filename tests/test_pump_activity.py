@@ -177,3 +177,70 @@ async def test_get_active_timers_reports_running_and_paused(api):
     assert status["feeding"]["state"] == "running" and status["feeding"]["active_side"] == "right"
     assert status["pump"]["state"] == "paused"
     assert status["activity"]["state"] == "running" and status["activity"]["activity"] == "bath"
+
+
+# --- review fixes -------------------------------------------------------------
+
+async def test_writes_work_for_child_without_tracker_docs(api, db):
+    """A child who never used pump/activities/health in the app has no root docs."""
+    assert db.get(f"pump/{CHILD}") is None
+    await pump.log_pump(CHILD, start_time=START, total_amount=2)
+    await activity.log_activity(CHILD, "bath", start_time=START, duration_minutes=5)
+    assert len(_pump_rows(db)) == 1 and len(_activity_rows(db)) == 1
+    assert db.get(f"pump/{CHILD}")["prefs"]["lastPump"]
+
+
+async def test_log_activity_refuses_while_same_activity_timer_running(api, db):
+    await activity.start_activity(CHILD, "tummyTime")
+    with pytest.raises(Exception, match="timer is in progress"):
+        await activity.log_activity(CHILD, "tummy time", start_time=START, duration_minutes=5)
+    assert (await timers.get_active_timers(CHILD))["activity"]["state"] == "running"
+    assert _activity_rows(db) == []
+    # A different activity can still be logged
+    await activity.log_activity(CHILD, "bath", start_time=START, duration_minutes=5)
+
+
+async def test_complete_pump_defaults_to_timer_units(api, db):
+    await pump.start_pump(CHILD)
+    await pump.complete_pump(CHILD, total_amount=100)
+    assert _pump_rows(db)[0]["units"] == "ml"
+    history = await pump.get_pump_history(CHILD)
+    assert history[0]["left_amount"] is None and history[0]["total_amount"] == 100
+
+
+async def test_switch_side_while_paused_stays_paused(api, db):
+    await feeding.start_breastfeeding(CHILD, "left")
+    await feeding.pause_feeding(CHILD)
+    result = await feeding.switch_feeding_side(CHILD)
+    assert result["side"] == "right" and "still paused" in result["message"]
+    status = await timers.get_active_timers(CHILD)
+    assert status["feeding"]["state"] == "paused"
+    assert status["feeding"]["active_side"] == "right"
+
+
+async def test_complete_feeding_without_start_time_errors(api, db):
+    await feeding.start_breastfeeding(CHILD, "left")
+    feed = db.docs[f"feed/{CHILD}"]
+    feed["timer"]["timerStartTime"] = None
+    with pytest.raises(Exception, match="no recorded start time"):
+        await feeding.complete_feeding(CHILD)
+
+
+async def test_active_feeding_timer_exact_values(api, db):
+    """start_time is seconds-based for feeding; side durations are reported in minutes."""
+    await feeding.start_breastfeeding(CHILD, "left", start_time=START)
+    timer = db.docs[f"feed/{CHILD}"]["timer"]
+    timer["leftDuration"] = 600.0  # 10 minutes already accumulated on the left
+    timer["rightDuration"] = 90.0
+    status = (await timers.get_active_timers(CHILD))["feeding"]
+    assert status["start_time"] == "2026-01-10T13:00:00-05:00"
+    assert status["left_duration_minutes"] == 10
+    assert status["right_duration_minutes"] == 1
+
+
+async def test_active_pump_and_activity_exact_start(api):
+    await pump.start_pump(CHILD, start_time=START)
+    await activity.start_activity(CHILD, "bath", start_time=START)
+    status = await timers.get_active_timers(CHILD)
+    assert status["pump"]["start_time"] == "2026-01-10T13:00:00-05:00"
+    assert status["activity"]["start_time"] == "2026-01-10T13:00:00-05:00"

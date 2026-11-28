@@ -10,6 +10,7 @@ from huckleberry_api.firebase_types import MedicationUnits, TemperatureUnits
 from ..auth import get_authenticated_api, get_user_timezone
 from ..utils import require_choice, resolve_date_range, resolve_time, timestamp_to_local_iso
 from .children import validate_child_uid
+from .timers import ensure_tracker_document
 from .legacy import health_error_message
 
 TEMPERATURE_UNITS = typing.get_args(TemperatureUnits)
@@ -54,6 +55,7 @@ async def log_temperature(
         api = await get_authenticated_api()
         tz = get_user_timezone()
         measured_dt = resolve_time(timestamp, tz)
+        await ensure_tracker_document(api, "health", child_uid)
 
         await api.log_temperature(
             child_uid,
@@ -167,6 +169,7 @@ async def log_medicine(
         api = await get_authenticated_api()
         tz = get_user_timezone()
         given_dt = resolve_time(timestamp, tz)
+        await ensure_tracker_document(api, "health", child_uid)
 
         medicine = None
         for candidate in await api.list_medicine_types(child_uid):

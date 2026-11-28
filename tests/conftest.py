@@ -17,6 +17,19 @@ OTHER_CHILD = "child2"
 USER_UID = "user1"
 
 
+@pytest.fixture(autouse=True)
+def isolated_auth(monkeypatch):
+    """Give every test a fresh global auth state that can never log in for real."""
+    fresh = auth.HuckleberryAuth()
+
+    async def _no_real_login():
+        raise auth.HuckleberryAuthError("Tests must use the `api` fixture; real login is disabled")
+
+    monkeypatch.setattr(fresh, "authenticate", _no_real_login)
+    monkeypatch.setattr(auth, "_auth", fresh)
+    return fresh
+
+
 @pytest.fixture
 def db() -> FakeFirestore:
     store = FakeFirestore()
@@ -29,10 +42,9 @@ def db() -> FakeFirestore:
     })
     store.seed(f"childs/{CHILD}", {"childsName": "Alice", "birthdate": "2025-06-01", "gender": "F"})
     store.seed(f"childs/{OTHER_CHILD}", {"gender": "M"})
-    # Tracker root documents exist for real accounts (the app creates them);
-    # several library writes use update(), which requires an existing doc.
-    for collection in ("sleep", "feed", "diaper", "health", "pump", "activities"):
-        store.seed(f"{collection}/{CHILD}", {})
+    # Tracker root documents (sleep/{child}, pump/{child}, ...) are deliberately NOT
+    # seeded: a child who never used a tracker in the app has none, and several
+    # library writes call update(), which fails on a missing document.
     return store
 
 
@@ -56,7 +68,7 @@ def api(db, monkeypatch) -> HuckleberryAPI:
     instance._get_firestore_client = AsyncMock(return_value=db)
     instance.list_solids_curated_foods = AsyncMock(return_value=[])
 
-    monkeypatch.setattr(auth._auth, "api", instance)
-    monkeypatch.setattr(auth._auth, "timezone", TZ_NAME)
-    yield instance
-    auth._auth.api = None
+    instance.ensure_session = AsyncMock()
+    auth._auth.api = instance
+    auth._auth.timezone = TZ_NAME
+    return instance

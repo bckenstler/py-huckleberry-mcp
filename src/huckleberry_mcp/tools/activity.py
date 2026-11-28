@@ -16,7 +16,13 @@ from ..utils import (
     timestamp_to_local_iso,
 )
 from .children import validate_child_uid
-from .timers import ACTIVITY_MODES, get_activity_timers, require_state, timer_state
+from .timers import (
+    ACTIVITY_MODES,
+    ensure_tracker_document,
+    get_activity_timers,
+    require_state,
+    timer_state,
+)
 
 _MODE_LOOKUP = {m.casefold(): m for m in ACTIVITY_MODES}
 
@@ -69,7 +75,7 @@ async def log_activity(
     Raises:
         ValueError: If activity is invalid, both end_time and duration_minutes are given,
                     or end_time is before start_time
-        Exception: When API fails
+        Exception: If a timer for the same activity is running or paused, or API fails
     """
     try:
         mode = normalize_activity(activity)
@@ -82,6 +88,14 @@ async def log_activity(
         api = await get_authenticated_api()
         tz = get_user_timezone()
         start_dt = resolve_time(start_time, tz)
+
+        # The library's log_activity resets that activity's live timer, which would
+        # silently discard a session in progress.
+        if timer_state((await get_activity_timers(api, child_uid)).get(mode)) != "idle":
+            raise Exception(
+                f"A {mode} timer is in progress; complete or cancel it before logging a past {mode}"
+            )
+        await ensure_tracker_document(api, "activities", child_uid)
 
         duration_sec: Optional[float] = None
         if duration_minutes is not None:
@@ -182,6 +196,9 @@ async def _transition(child_uid: str, activity: Optional[str], allowed: tuple, a
 async def pause_activity(child_uid: str, activity: Optional[str] = None) -> Dict[str, Any]:
     """
     Pause the running activity timer.
+
+    Note: as in the Huckleberry app, the saved activity spans from its start to when it
+    is completed; time spent paused is not subtracted.
 
     Args:
         child_uid: The child's unique identifier (from list_children)

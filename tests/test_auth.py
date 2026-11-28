@@ -59,6 +59,7 @@ def _patched_api(user=object(), auth_error=None):
     mock_api = MagicMock()
     mock_api.authenticate = AsyncMock(side_effect=auth_error)
     mock_api.get_user = AsyncMock(return_value=user)
+    mock_api.ensure_session = AsyncMock()
     mock_api.stop_all_listeners = AsyncMock()
     return mock_api
 
@@ -69,6 +70,7 @@ async def test_authenticate_success(auth, mock_env):
     mock_api = _patched_api()
     with patch("huckleberry_mcp.auth.HuckleberryAPI", return_value=mock_api) as mock_api_class:
         await auth.authenticate()
+        session = auth.session
 
         assert auth.api is mock_api
         kwargs = mock_api_class.call_args.kwargs
@@ -80,6 +82,8 @@ async def test_authenticate_success(auth, mock_env):
         mock_api.get_user.assert_awaited_once()
     await auth.close()
     assert auth.api is None and auth.session is None
+    assert session.closed
+    mock_api.stop_all_listeners.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -122,8 +126,47 @@ async def test_concurrent_calls_authenticate_once(auth, mock_env):
     """Concurrent first tool calls share one login."""
     import asyncio
     mock_api = _patched_api()
+
+    async def slow_login():
+        await asyncio.sleep(0.01)  # yield so the concurrent calls really overlap
+
+    mock_api.authenticate = AsyncMock(side_effect=slow_login)
     with patch("huckleberry_mcp.auth.HuckleberryAPI", return_value=mock_api) as mock_api_class:
         results = await asyncio.gather(*(auth.ensure_authenticated() for _ in range(5)))
         assert all(r is mock_api for r in results)
         assert mock_api_class.call_count == 1
     await auth.close()
+
+
+@pytest.mark.asyncio
+async def test_failed_refresh_logs_in_again(auth, mock_env):
+    """If refreshing the token fails, the next call re-authenticates instead of failing forever."""
+    first, second = _patched_api(), _patched_api()
+    first.ensure_session = AsyncMock(side_effect=Exception("TOKEN_EXPIRED"))
+    with patch("huckleberry_mcp.auth.HuckleberryAPI", side_effect=[first, second]):
+        assert await auth.ensure_authenticated() is first
+        assert await auth.ensure_authenticated() is second
+    await auth.close()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_login_closes_session(auth, mock_env):
+    import asyncio
+    mock_api = _patched_api(auth_error=asyncio.CancelledError())
+    with patch("huckleberry_mcp.auth.HuckleberryAPI", return_value=mock_api) as mock_api_class:
+        with pytest.raises(asyncio.CancelledError):
+            await auth.authenticate()
+        assert mock_api_class.call_args.kwargs["websession"].closed
+
+
+@pytest.mark.asyncio
+async def test_close_api_closes_global_session(monkeypatch, mock_env):
+    from huckleberry_mcp import auth as auth_module
+    fresh = HuckleberryAuth()
+    monkeypatch.setattr(auth_module, "_auth", fresh)
+    mock_api = _patched_api()
+    with patch("huckleberry_mcp.auth.HuckleberryAPI", return_value=mock_api):
+        await auth_module.get_authenticated_api()
+    session = fresh.session
+    await auth_module.close_api()
+    assert session.closed and fresh.api is None

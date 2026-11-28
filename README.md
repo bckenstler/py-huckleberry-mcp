@@ -394,6 +394,10 @@ MIT License - See LICENSE file for details
 - `log_bottle_feeding` accepts the app's bottle types; `"Mixed"` is no longer accepted.
 - `log_sleep`, `log_bottle_feeding`, and `log_breastfeeding` no longer return `interval_id`.
 - `get_feeding_history` now includes bottle and solids entries (each with a `mode` field) and no longer returns `is_multi_entry`.
+  `left_duration_minutes` / `right_duration_minutes` are always present (None for non-breast entries).
+- `switch_feeding_side` on a paused session keeps it paused (the library would otherwise resume it).
+- `log_activity` refuses to log an activity whose timer is currently running (the library would discard the live timer).
+- An activity's saved duration runs from start to completion; paused time is not subtracted (same as the app).
 - Imperial growth entries are stored with the app's `lbs.oz` / `ft.in` unit codes.
   Earlier versions of this server saved them as `lbs` / `in`, which `huckleberry-api` 0.5
   rejects: until fixed, `log_growth`, `log_temperature` and `log_medicine` fail for that

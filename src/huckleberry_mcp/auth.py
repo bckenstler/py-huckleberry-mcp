@@ -70,9 +70,10 @@ class HuckleberryAuth:
             if user is None:
                 raise HuckleberryAuthError("User profile not found for this account")
 
-        except Exception as e:
+        except BaseException as e:
+            # BaseException so a cancelled first call doesn't leak the HTTP session
             await session.close()
-            if isinstance(e, HuckleberryAuthError):
+            if isinstance(e, HuckleberryAuthError) or not isinstance(e, Exception):
                 raise
             raise HuckleberryAuthError(
                 f"Failed to authenticate with Huckleberry API: {str(e)}"
@@ -83,12 +84,21 @@ class HuckleberryAuth:
         print("Successfully authenticated with Huckleberry API", file=sys.stderr)
 
     async def ensure_authenticated(self) -> HuckleberryAPI:
-        """Authenticate once, even if several tool calls arrive concurrently."""
-        if self.api:
-            return self.api
+        """Return a logged-in API, authenticating once even under concurrent calls.
+
+        Also refreshes an expiring token; if the refresh fails (e.g. the refresh
+        token was revoked), logs in again with the password instead of leaving
+        every later call failing until the server restarts.
+        """
         if self._lock is None:
             self._lock = asyncio.Lock()
         async with self._lock:
+            if self.api:
+                try:
+                    await self.api.ensure_session()
+                except Exception as e:
+                    print(f"Huckleberry session refresh failed ({e}); logging in again", file=sys.stderr)
+                    await self.close()
             if not self.api:
                 await self.authenticate()
         return self.get_api()
