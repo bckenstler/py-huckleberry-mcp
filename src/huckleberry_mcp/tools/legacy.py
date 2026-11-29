@@ -72,7 +72,10 @@ async def find_legacy_growth_units(api, child_uid: str) -> List[Dict[str, Any]]:
         data = doc.to_dict() or {}
         doc_ref = health_ref.collection("data").document(doc.id)
         if data.get("multi"):
-            for key, entry in (data.get("data") or {}).items():
+            batch = data.get("data")
+            if not isinstance(batch, dict):
+                continue  # list-shaped batches can't be updated in place by field path
+            for key, entry in batch.items():
                 fixes = _fixes_for(entry)
                 if fixes:
                     found.append({"ref": doc_ref, "prefix": ("data", key), "fixes": fixes})

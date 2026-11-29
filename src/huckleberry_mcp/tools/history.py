@@ -237,9 +237,17 @@ def _problem_text(source: HistorySource, data: Dict[str, Any], error: Validation
     for location, issues in list(grouped.items())[:3]:
         value = issues[0].get("input")
         got = "" if isinstance(value, dict) else f" (got {_short(value)})"
-        message = issues[0].get("msg") if len(issues) == 1 else "Invalid value"
+        message = issues[0].get("msg") if len(issues) == 1 else _expected(issues)
         details.append(f"{location}: {message}{got}")
     return "; ".join(details) or str(error)
+
+
+def _expected(issues: List[Any]) -> str:
+    """One message for a union-typed field's per-type sub-errors (e.g. int | float)."""
+    kinds = {str(issue.get("type", "")).split("_")[0] for issue in issues}
+    if kinds <= {"int", "float"}:
+        return "Expected a number"
+    return "Invalid value"
 
 
 def _skipped_item(
@@ -249,6 +257,7 @@ def _skipped_item(
     tz: tzinfo | None,
     kind: str = "entry",
     where: str = "",
+    in_list_batch: bool = False,
 ) -> Dict[str, Any]:
     """kind: "entry" (a dated entry), "undated" (no usable time) or "batch" (a malformed batch).
 
@@ -263,7 +272,10 @@ def _skipped_item(
         "time": timestamp_to_local_iso(start, tz) if start is not None else None,
         "mode": mode if isinstance(mode, str) else None,
         "problem": problem,
-        "repairable": bool(_fixes_for(data)),
+        # repair_growth_units can only fix dated entries stored as documents or map batches:
+        # an undated entry stays unreadable after repair, and list-shaped batches can't be
+        # updated in place by field path.
+        "repairable": kind == "entry" and not in_list_batch and bool(_fixes_for(data)),
         "_start": start,
     }
 
@@ -279,11 +291,13 @@ async def _tolerant_read(
     entries: List[Any] = []
     skipped: List[Dict[str, Any]] = []
 
-    def take(data: Dict[str, Any], where: str) -> None:
+    def take(data: Dict[str, Any], where: str, in_list_batch: bool = False) -> None:
         try:
             entries.append(source.adapter.validate_python(data))
         except ValidationError as error:
-            skipped.append(_skipped_item(source, data, _problem_text(source, data, error), tz, where=where))
+            skipped.append(_skipped_item(
+                source, data, _problem_text(source, data, error), tz, where=where, in_list_batch=in_list_batch
+            ))
 
     regular = (
         entries_ref.where(filter=firestore.FieldFilter("start", ">=", start_ts))
@@ -325,7 +339,7 @@ async def _tolerant_read(
                     source, entry, "entry has no valid start time", tz, kind="undated", where=where
                 ))
             elif start_ts <= entry_start < end_ts:
-                take(entry, where)
+                take(entry, where, in_list_batch=isinstance(batch, list))
 
     # Firestore maps are unordered: return skipped entries in a stable order - by time
     # (unknown times last), then by storage location so ties don't reorder between calls
@@ -365,6 +379,10 @@ def skipped_for_mode(skipped: List[Dict[str, Any]], mode: Optional[str]) -> List
     return [item for item in skipped if item["mode"] in (mode, None)]
 
 
+# Cap on how many skipped entries are listed individually (counts in the message are exact)
+MAX_SKIPPED_LISTED = 20
+
+
 def skipped_warning(skipped: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """The trailing warning item history tools append when entries couldn't be read."""
     if not skipped:
@@ -398,9 +416,13 @@ def skipped_warning(skipped: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     )
     if any(item["repairable"] for item in skipped):
         message += REPAIR_HINT
-    return [{
+    warning: Dict[str, Any] = {
         "warning": message,
         "skipped": [
-            {"time": item["time"], "mode": item["mode"], "problem": item["problem"]} for item in skipped
+            {"time": item["time"], "mode": item["mode"], "problem": item["problem"]}
+            for item in skipped[:MAX_SKIPPED_LISTED]
         ],
-    }]
+    }
+    if len(skipped) > MAX_SKIPPED_LISTED:
+        warning["more_skipped"] = len(skipped) - MAX_SKIPPED_LISTED
+    return [warning]

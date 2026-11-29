@@ -131,7 +131,7 @@ async def test_problem_names_the_real_field_for_union_types(api, db):
         "mode": "bottle", "start": BASE, "bottleType": "Juice", "amount": 2, "units": "oz", "offset": 300,
     })
     temp_problem = (await health.get_health_history(CHILD, **DAY))[-1]["skipped"][0]["problem"]
-    assert temp_problem == "amount: Invalid value (got 'hot')"
+    assert temp_problem == "amount: Expected a number (got 'hot')"
     assert "FirebaseGrowthData" not in temp_problem and "FirebaseMedicationData" not in temp_problem
 
     feed_problem = (await feeding.get_feeding_history(CHILD, **DAY))[-1]["skipped"][0]["problem"]
@@ -508,3 +508,37 @@ async def test_history_stays_complete_when_the_library_logger_is_silenced(api, d
         library_logger.disabled, _, library_logger.filters = saved[0], None, saved[2]
         library_logger.setLevel(saved[1])
     assert len(result) == 5 and "warning" in result[-1]
+
+
+async def test_repair_hint_only_when_repair_can_fix_the_entry(api, db):
+    """Undated or list-batched old-format rows stay unreadable after repair: don't suggest it."""
+    from huckleberry_mcp.tools import legacy
+
+    legacy_row = {"mode": "growth", "offset": 300, "weight": 11.0, "weightUnits": "lbs"}
+    db.seed(f"health/{CHILD}/data/undated_batch", {"multi": True, "data": {"a": dict(legacy_row)}})
+    db.seed(f"health/{CHILD}/data/list_batch", {"multi": True, "data": [{**legacy_row, "start": BASE}]})
+
+    warning = (await growth.get_growth_history(CHILD, **DAY))[-1]["warning"]
+    assert "repair_growth_units" not in warning
+
+    # The repair tool copes with the list-shaped batch (skips it) instead of crashing; it still
+    # finds the undated map-batch row (converting its units is harmless, it just stays undated)
+    result = await legacy.repair_growth_units(CHILD, dry_run=True)
+    assert result["entries_found"] == 1
+
+    # A dated old-format row in a document still gets the hint
+    _seed_health(db, "old", mode="growth", start=BASE, weight=11.0, weightUnits="lbs")
+    assert "repair_growth_units" in (await growth.get_growth_history(CHILD, **DAY))[-1]["warning"]
+
+
+async def test_many_skipped_entries_are_capped_in_the_listing(api, db):
+    from huckleberry_mcp.tools.history import MAX_SKIPPED_LISTED
+
+    count = MAX_SKIPPED_LISTED + 7
+    for i in range(count):
+        db.seed(f"diaper/{CHILD}/intervals/bad{i:03}",
+                {"mode": "pee", "start": BASE + i * 60, "offset": 300, "color": "orange"})
+    warning = (await diaper.get_diaper_history(CHILD, **DAY))[-1]
+    assert len(warning["skipped"]) == MAX_SKIPPED_LISTED
+    assert warning["more_skipped"] == 7
+    assert warning["warning"].startswith(f"{count} stored entries")
