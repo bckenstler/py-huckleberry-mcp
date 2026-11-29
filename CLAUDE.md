@@ -55,6 +55,11 @@ These are real huckleberry-api 0.5 behaviours; each has a test, don't remove the
   fails validation and return the partial list (they only log "Error fetching ..."). History
   tools call `read_history` (`tools/history.py`), which detects that log, re-reads entry by
   entry, and appends a `{"warning", "skipped"}` item. Always use it for history reads.
+  It depends on library internals (log name/text, `_get_firestore_client`, storage layout);
+  `tests/test_library_contract.py` pins each one. **Before bumping huckleberry-api**, run
+  `uv pip install --upgrade-package huckleberry-api huckleberry-api && uv run pytest tests/test_library_contract.py`:
+  a failure names the broken assumption, and a "Good news" failure means upstream #84 is fixed
+  and the guard can be simplified.
 - Pump and activity timers have no public getter; `timers.py` reads them through
   `api._get_firestore_client()` plus the library's public pydantic models.
 
