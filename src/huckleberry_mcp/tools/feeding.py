@@ -36,6 +36,7 @@ from ..utils import (
 )
 from .children import validate_child_uid
 from .errors import tool_errors
+from .history import read_history, skipped_warning
 from .timers import get_nursing_timer, require_state, timer_state
 
 Side = Literal["left", "right"]
@@ -490,6 +491,12 @@ async def get_feeding_history(
         Solids entries also have:
         - foods (list[str]): Food names (alphabetical), reactions (list[str]): e.g. ["LOVED"]
 
+        If some stored entries can't be read (values the huckleberry-api library doesn't
+        recognize), every readable entry is still returned and one final item is appended:
+        {"warning": str, "skipped": [{"time": str | None, "mode": str | None, "problem": str}, ...]}
+        (at most 20 listed; "more_skipped": int counts any others).
+        Tell the user about it rather than ignoring it.
+
     Raises:
         ValueError: If a date is malformed
         Exception: When API fails
@@ -499,7 +506,7 @@ async def get_feeding_history(
     tz = get_user_timezone()
     range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=7)
 
-    intervals = await api.list_feed_intervals(child_uid, range_start, range_end)
+    intervals, skipped = await read_history(api, "feed", child_uid, range_start, range_end, tz)
 
     result = []
     for interval in sorted(intervals, key=lambda i: float(i.start)):
@@ -529,7 +536,7 @@ async def get_feeding_history(
             })
         result.append(entry)
 
-    return result
+    return result + skipped_warning(skipped)
 
 
 def _match_food(name: str, custom_foods: list, curated_foods: list):

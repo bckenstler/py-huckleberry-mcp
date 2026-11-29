@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 
 from huckleberry_api.firebase_types import (
     FirebaseMedicationTypeDocument,
+    HealthDataMode,
     MedicationUnits,
     TemperatureUnits,
 )
@@ -14,10 +15,12 @@ from ..utils import optional_choice, require_choice, resolve_date_range, resolve
 from .children import validate_child_uid
 from .errors import tool_errors
 from .growth import growth_reading
+from .history import read_history, skipped_for_mode, skipped_warning
 from .timers import ensure_tracker_document
 
 TEMPERATURE_UNITS: tuple[TemperatureUnits, ...] = typing.get_args(TemperatureUnits)
 MEDICINE_UNITS: tuple[MedicationUnits, ...] = typing.get_args(MedicationUnits)
+HEALTH_ENTRY_TYPES: tuple[HealthDataMode, ...] = typing.get_args(HealthDataMode)
 
 
 @tool_errors("log temperature", health=True)
@@ -205,6 +208,7 @@ async def get_health_history(
         start_date: Start date in ISO format (YYYY-MM-DD), defaults to 30 days ago
         end_date: End date in ISO format (YYYY-MM-DD, inclusive), defaults to now
         entry_type: Optional filter - "temperature", "medication", or "growth"
+                    (omitted, null or "" means all types)
 
     Returns:
         List of dicts sorted by time. Every entry has:
@@ -214,23 +218,28 @@ async def get_health_history(
         Medication entries: medicine_name (str), amount (float), units (str | None), notes (str)
         Growth entries: same fields as get_growth_history (heights in inches or cm)
 
+        If some stored entries can't be read (values the huckleberry-api library doesn't
+        recognize), every readable entry is still returned and one final item is appended:
+        {"warning": str, "skipped": [{"time": str | None, "mode": str | None, "problem": str}, ...]}
+        (at most 20 listed; "more_skipped": int counts any others).
+        Tell the user about it rather than ignoring it.
+
     Raises:
         ValueError: If entry_type or a date is invalid
         Exception: When API fails
     """
-    if entry_type is not None:
-        require_choice(entry_type, ("temperature", "medication", "growth"), "entry_type")
+    type_filter = optional_choice(entry_type, HEALTH_ENTRY_TYPES, "entry_type")
 
     await validate_child_uid(child_uid)
     api = await get_authenticated_api()
     tz = get_user_timezone()
     range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=30)
 
-    entries = await api.list_health_entries(child_uid, range_start, range_end)
+    entries, skipped = await read_history(api, "health", child_uid, range_start, range_end, tz)
 
     result = []
     for entry in sorted(entries, key=lambda e: float(e.start)):
-        if entry_type is not None and entry.mode != entry_type:
+        if type_filter is not None and entry.mode != type_filter:
             continue
         item: Dict[str, Any] = {
             "type": entry.mode,
@@ -249,7 +258,7 @@ async def get_health_history(
             item.update(growth_reading(entry))
         result.append(item)
 
-    return result
+    return result + skipped_warning(skipped_for_mode(skipped, type_filter))
 
 
 def register_health_tools(mcp):

@@ -7,7 +7,10 @@ requires-python = ">=3.14"
 dependencies = [
     "aiohttp>=3.10.0",
     "fastmcp>=2.0.0,<3.0.0",
+    # imported directly by tools/history.py and tools/legacy.py
+    "google-cloud-firestore>=2.11.0",
     "huckleberry-api>=0.5.2,<0.6",
+    "pydantic>=2.10.0",
     "python-dotenv>=1.0.0",
 ]
 
@@ -46,3 +49,7 @@ python_version = "3.14"
 files = ["src/huckleberry_mcp"]
 check_untyped_defs = true
 warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["google.cloud", "google.cloud.*"]
+ignore_missing_imports = true

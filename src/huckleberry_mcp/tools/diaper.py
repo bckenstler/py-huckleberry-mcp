@@ -9,6 +9,7 @@ from ..auth import get_authenticated_api, get_user_timezone
 from ..utils import optional_choice, require_choice, resolve_date_range, resolve_time, timestamp_to_local_iso
 from .children import validate_child_uid
 from .errors import tool_errors
+from .history import read_history, skipped_warning
 
 Amount = Literal["little", "medium", "big"]
 
@@ -205,6 +206,12 @@ async def get_diaper_history(
         - diaper_rash (bool): Whether diaper rash was recorded
         - notes (str | None): Notes if recorded
 
+        If some stored entries can't be read (values the huckleberry-api library doesn't
+        recognize), every readable entry is still returned and one final item is appended:
+        {"warning": str, "skipped": [{"time": str | None, "mode": str | None, "problem": str}, ...]}
+        (at most 20 listed; "more_skipped": int counts any others).
+        Tell the user about it rather than ignoring it.
+
     Raises:
         ValueError: If a date is malformed
         Exception: When API fails
@@ -214,7 +221,7 @@ async def get_diaper_history(
     tz = get_user_timezone()
     range_start, range_end = resolve_date_range(start_date, end_date, tz, default_days=7)
 
-    intervals = await api.list_diaper_intervals(child_uid, range_start, range_end)
+    intervals, skipped = await read_history(api, "diaper", child_uid, range_start, range_end, tz)
 
     result = []
     for interval in sorted(intervals, key=lambda i: float(i.start)):
@@ -232,7 +239,7 @@ async def get_diaper_history(
             "notes": interval.notes,
         })
 
-    return result
+    return result + skipped_warning(skipped)
 
 
 def register_diaper_tools(mcp):

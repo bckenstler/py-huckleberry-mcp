@@ -51,6 +51,25 @@ These are real huckleberry-api 0.5 behaviours; each has a test, don't remove the
 - `switch_nursing_side` always resumes a paused session - the tool re-pauses it.
 - `log_activity` resets that activity's live timer - the tool refuses while it runs.
 - `complete_nursing` silently saves nothing if the timer lacks a start time - the tool errors.
+- **History silently truncates**: the library's `list_*` methods stop at the first entry that
+  fails validation and return the partial list (they only log "Error fetching ..."). History
+  tools call `read_history` (`tools/history.py`), which detects that log, re-reads entry by
+  entry, and appends a `{"warning", "skipped"}` item. Always use it for history reads.
+  It depends on library internals (log name/text, `_get_firestore_client`, storage layout);
+  `tests/test_library_contract.py` pins each one. **Before bumping huckleberry-api**, run
+  `uv pip install --upgrade-package huckleberry-api huckleberry-api && uv run pytest tests/test_library_contract.py`:
+  a failure names the broken assumption, and a "Good news" failure means upstream #84 is fixed
+  and the guard can be simplified.
+  Filtered history tools must pass `skipped` through `skipped_for_mode` so they only warn
+  about entries of the kind asked for. If the host silences the library's logger (level,
+  `disabled`, filters, `logging.disable`), detection is impossible, so `read_history` always
+  does the entry-by-entry read instead. A persistent `GoogleAPICallError` intentionally
+  surfaces as a tool error instead of an empty history.
+  Detection is per call (a contextvar), so concurrent reads don't trigger each other. One
+  permanent `_LibraryLogDispatcher` on the library logger routes records to the calling read
+  and, when the host has no handler of its own, prints every library WARNING+ record to stderr
+  once (any attached handler would otherwise suppress Python's last-resort output). Once any batched
+  document holds an unreadable entry, every read of that tracker takes the re-read path.
 - Pump and activity timers have no public getter; `timers.py` reads them through
   `api._get_firestore_client()` plus the library's public pydantic models.
 
