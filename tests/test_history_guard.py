@@ -419,3 +419,29 @@ def test_our_dispatcher_does_not_count_as_a_host_handler():
     finally:
         logger.removeHandler(_DISPATCHER)
         parent.propagate = True
+
+
+async def test_skipped_order_is_stable_when_times_tie(api, db):
+    """Entries with no time all tie on time; their order must not depend on map ordering."""
+    keys = ["k3", "k1", "k2"]
+
+    def seed(order):
+        db.seed(f"sleep/{CHILD}/intervals/batch", {"multi": True, "data": {
+            key: {"duration": 60 * (int(key[1]) + 1), "offset": 300, "mode_hint": key} for key in order
+        }})
+
+    seen = []
+    for order in (keys, list(reversed(keys)), sorted(keys)):
+        seed(order)
+        result = await sleep.get_sleep_history(CHILD, **DAY)
+        # Same problem text for all three, so compare by the underlying storage order
+        seen.append([item["problem"] for item in result[-1]["skipped"]])
+    assert seen[0] == seen[1] == seen[2]
+
+    from huckleberry_mcp.tools import history
+
+    seed(keys)  # stored in a scrambled order: k3, k1, k2
+    entries, skipped = await history._tolerant_read(
+        api, history.SOURCES["sleep"], CHILD, *DAY_RANGE, None
+    )
+    assert [item["_where"] for item in skipped] == ["batch/k1", "batch/k2", "batch/k3"]

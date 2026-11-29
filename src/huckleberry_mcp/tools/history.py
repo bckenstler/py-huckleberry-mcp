@@ -210,13 +210,23 @@ def _problem_text(source: HistorySource, data: Dict[str, Any], error: Validation
 
 
 def _skipped_item(
-    source: HistorySource, data: Dict[str, Any], problem: str, tz: tzinfo | None, kind: str = "entry"
+    source: HistorySource,
+    data: Dict[str, Any],
+    problem: str,
+    tz: tzinfo | None,
+    kind: str = "entry",
+    where: str = "",
 ) -> Dict[str, Any]:
-    """kind: "entry" (a dated entry), "undated" (no usable time) or "batch" (a malformed batch)."""
+    """kind: "entry" (a dated entry), "undated" (no usable time) or "batch" (a malformed batch).
+
+    ``where`` is the storage location (document id, plus the key inside a batch); it only
+    breaks ties so the order is stable.
+    """
     start = _start_of(data)
     mode = data.get("mode")
     return {
         "_kind": kind,
+        "_where": where,
         "time": timestamp_to_local_iso(start, tz) if start is not None else None,
         "mode": mode if isinstance(mode, str) else None,
         "problem": problem,
@@ -236,11 +246,11 @@ async def _tolerant_read(
     entries: List[Any] = []
     skipped: List[Dict[str, Any]] = []
 
-    def take(data: Dict[str, Any]) -> None:
+    def take(data: Dict[str, Any], where: str) -> None:
         try:
             entries.append(source.adapter.validate_python(data))
         except ValidationError as error:
-            skipped.append(_skipped_item(source, data, _problem_text(source, data, error), tz))
+            skipped.append(_skipped_item(source, data, _problem_text(source, data, error), tz, where=where))
 
     regular = (
         entries_ref.where(filter=firestore.FieldFilter("start", ">=", start_ts))
@@ -251,39 +261,42 @@ async def _tolerant_read(
     async for doc in regular:
         data = doc.to_dict()
         if data and not data.get("multi"):
-            take(data)
+            take(data, doc.id)
 
     # Batched "multi" documents can't be filtered by the nested start time in the query
     async for doc in entries_ref.where(filter=firestore.FieldFilter("multi", "==", True)).stream():
         batch = (doc.to_dict() or {}).get("data")
         if isinstance(batch, dict):
-            batch_entries = list(batch.values())
+            batch_entries = [(f"{doc.id}/{key}", value) for key, value in batch.items()]
         elif isinstance(batch, list):
-            batch_entries = batch
+            batch_entries = [(f"{doc.id}/{index}", value) for index, value in enumerate(batch)]
         else:
             batch_entries = []
             if batch is not None:
                 skipped.append(_skipped_item(
                     source, {}, f"batched document {doc.id!r} has unreadable data ({type(batch).__name__})", tz,
-                    kind="batch",
+                    kind="batch", where=doc.id,
                 ))
-        for entry in batch_entries:
+        for where, entry in batch_entries:
             if not isinstance(entry, dict):
                 # Report rather than silently drop
                 skipped.append(_skipped_item(
                     source, {}, f"entry in batched document {doc.id!r} is not a record (got {entry!r})", tz,
-                    kind="batch",
+                    kind="batch", where=where,
                 ))
                 continue
             entry_start = _start_of(entry)
             if entry_start is None:
                 # Can't place it in any date range; report it (as having no time) rather than drop it
-                skipped.append(_skipped_item(source, entry, "entry has no valid start time", tz, kind="undated"))
+                skipped.append(_skipped_item(
+                    source, entry, "entry has no valid start time", tz, kind="undated", where=where
+                ))
             elif start_ts <= entry_start < end_ts:
-                take(entry)
+                take(entry, where)
 
-    # Firestore maps are unordered: return skipped entries in time order (unknown times last)
-    skipped.sort(key=lambda item: (item["_start"] is None, item["_start"] or 0.0))
+    # Firestore maps are unordered: return skipped entries in a stable order - by time
+    # (unknown times last), then by storage location so ties don't reorder between calls
+    skipped.sort(key=lambda item: (item["_start"] is None, item["_start"] or 0.0, item["_where"]))
     return entries, skipped
 
 

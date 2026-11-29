@@ -743,7 +743,9 @@ source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
     { name = "fastmcp" },
+    { name = "google-cloud-firestore" },
     { name = "huckleberry-api" },
+    { name = "pydantic" },
     { name = "python-dotenv" },
 ]
 
@@ -761,9 +763,11 @@ dev = [
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.10.0" },
     { name = "fastmcp", specifier = ">=2.0.0,<3.0.0" },
+    { name = "google-cloud-firestore", specifier = ">=2.11.0" },
     { name = "huckleberry-api", specifier = ">=0.5.2,<0.6" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.100" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.13" },
+    { name = "pydantic", specifier = ">=2.10.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.0.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.21.0" },
     { name = "pytest-mock", marker = "extra == 'dev'", specifier = ">=3.12.0" },

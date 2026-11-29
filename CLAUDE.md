@@ -64,9 +64,10 @@ These are real huckleberry-api 0.5 behaviours; each has a test, don't remove the
   about entries of the kind asked for. Known limit: if the host silences the library's logger,
   detection is off. A persistent `GoogleAPICallError` intentionally surfaces as a tool error
   instead of an empty history.
-  Detection is per call (a contextvar), so concurrent reads don't trigger each other; the
-  library's error records are forwarded to stderr when the host has no log handlers (the
-  capture handler would otherwise suppress Python's last-resort output). Once any batched
+  Detection is per call (a contextvar), so concurrent reads don't trigger each other. One
+  permanent `_LibraryLogDispatcher` on the library logger routes records to the calling read
+  and, when the host has no handler of its own, prints every library WARNING+ record to stderr
+  once (any attached handler would otherwise suppress Python's last-resort output). Once any batched
   document holds an unreadable entry, every read of that tracker takes the re-read path.
 - Pump and activity timers have no public getter; `timers.py` reads them through
   `api._get_firestore_client()` plus the library's public pydantic models.

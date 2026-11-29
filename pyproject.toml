@@ -7,7 +7,10 @@ requires-python = ">=3.14"
 dependencies = [
     "aiohttp>=3.10.0",
     "fastmcp>=2.0.0,<3.0.0",
+    # imported directly by tools/history.py and tools/legacy.py
+    "google-cloud-firestore>=2.11.0",
     "huckleberry-api>=0.5.2,<0.6",
+    "pydantic>=2.10.0",
     "python-dotenv>=1.0.0",
 ]
 

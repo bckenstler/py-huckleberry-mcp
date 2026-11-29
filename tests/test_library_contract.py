@@ -151,7 +151,8 @@ async def test_library_truncation_is_detectable_from_its_log(api, db, tracker, c
             f"huckleberry-api's {SOURCES[tracker].method} returned nothing from {_path(tracker)}: the storage "
             "layout probably changed (see test_library_reads_the_storage_layout_we_assume)."
         )
-    if len(entries) == 3 and not signals:
+    if len(entries) == 3:
+        # All three readable entries came back, whether or not the library still logs the error
         pytest.fail(
             f"Good news: huckleberry-api's {SOURCES[tracker].method} no longer truncates on an unreadable "
             "entry (upstream #84 fixed?). The re-read guard in tools/history.py may no longer be needed - "
