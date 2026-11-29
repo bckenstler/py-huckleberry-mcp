@@ -143,7 +143,8 @@ async def test_library_truncation_is_detectable_from_its_log(api, db, tracker, c
     with caplog.at_level(logging.ERROR, logger=LIBRARY_LOGGER):
         entries = await _library_list(api, tracker)
 
-    signals = [r for r in caplog.records if r.name == LIBRARY_LOGGER and r.getMessage().startswith("Error fetching")]
+    prefix = f"Error fetching {SOURCES[tracker].log_subject}"
+    signals = [r for r in caplog.records if r.name == LIBRARY_LOGGER and r.getMessage().startswith(prefix)]
 
     if not entries and not signals:
         pytest.fail(
@@ -157,8 +158,8 @@ async def test_library_truncation_is_detectable_from_its_log(api, db, tracker, c
             "check how the library now reports skipped entries and simplify read_history."
         )
     assert signals, (
-        f"huckleberry-api's {SOURCES[tracker].method} no longer logs 'Error fetching ...' on the "
+        f"huckleberry-api's {SOURCES[tracker].method} no longer logs '{prefix} ...' on the "
         f"'{LIBRARY_LOGGER}' logger when it hits an unreadable entry. read_history can't detect "
-        "truncation any more: update LIBRARY_LOGGER / _FetchErrorCapture in tools/history.py."
+        "truncation any more: update LIBRARY_LOGGER / log_subject in tools/history.py."
     )
     assert len(entries) < 4, "library returned every entry despite logging an error; re-check tools/history.py"

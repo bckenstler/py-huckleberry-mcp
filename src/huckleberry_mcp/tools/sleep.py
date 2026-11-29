@@ -318,7 +318,7 @@ async def get_sleep_history(
 
         If some stored entries can't be read (values the huckleberry-api library doesn't
         recognize), every readable entry is still returned and one final item is appended:
-        {"warning": str, "skipped": [{"time": str | None, "problem": str}, ...]}.
+        {"warning": str, "skipped": [{"time": str | None, "mode": str | None, "problem": str}, ...]}.
         Tell the user about it rather than ignoring it.
 
     Raises:

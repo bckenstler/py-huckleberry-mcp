@@ -60,6 +60,10 @@ These are real huckleberry-api 0.5 behaviours; each has a test, don't remove the
   `uv pip install --upgrade-package huckleberry-api huckleberry-api && uv run pytest tests/test_library_contract.py`:
   a failure names the broken assumption, and a "Good news" failure means upstream #84 is fixed
   and the guard can be simplified.
+  Filtered history tools must pass `skipped` through `skipped_for_mode` so they only warn
+  about entries of the kind asked for. Known limit: if the host silences the library's logger,
+  detection is off. A persistent `GoogleAPICallError` intentionally surfaces as a tool error
+  instead of an empty history.
 - Pump and activity timers have no public getter; `timers.py` reads them through
   `api._get_firestore_client()` plus the library's public pydantic models.
 

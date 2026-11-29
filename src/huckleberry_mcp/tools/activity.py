@@ -19,7 +19,7 @@ from ..utils import (
 )
 from .children import validate_child_uid
 from .errors import tool_errors
-from .history import read_history, skipped_warning
+from .history import read_history, skipped_for_mode, skipped_warning
 from .timers import (
     ACTIVITY_MODES,
     ensure_tracker_document,
@@ -361,7 +361,7 @@ async def get_activity_history(
 
         If some stored entries can't be read (values the huckleberry-api library doesn't
         recognize), every readable entry is still returned and one final item is appended:
-        {"warning": str, "skipped": [{"time": str | None, "problem": str}, ...]}.
+        {"warning": str, "skipped": [{"time": str | None, "mode": str | None, "problem": str}, ...]}.
         Tell the user about it rather than ignoring it.
 
     Raises:
@@ -391,7 +391,7 @@ async def get_activity_history(
             "duration_minutes": seconds_to_minutes(duration) if duration is not None else None,
             "notes": interval.notes,
         })
-    return result + skipped_warning(skipped)
+    return result + skipped_warning(skipped_for_mode(skipped, mode_filter))
 
 
 def register_activity_tools(mcp):

@@ -14,7 +14,7 @@ from ..utils import optional_choice, require_choice, resolve_date_range, resolve
 from .children import validate_child_uid
 from .errors import tool_errors
 from .growth import growth_reading
-from .history import read_history, skipped_warning
+from .history import read_history, skipped_for_mode, skipped_warning
 from .timers import ensure_tracker_document
 
 TEMPERATURE_UNITS: tuple[TemperatureUnits, ...] = typing.get_args(TemperatureUnits)
@@ -217,7 +217,7 @@ async def get_health_history(
 
         If some stored entries can't be read (values the huckleberry-api library doesn't
         recognize), every readable entry is still returned and one final item is appended:
-        {"warning": str, "skipped": [{"time": str | None, "problem": str}, ...]}.
+        {"warning": str, "skipped": [{"time": str | None, "mode": str | None, "problem": str}, ...]}.
         Tell the user about it rather than ignoring it.
 
     Raises:
@@ -255,7 +255,7 @@ async def get_health_history(
             item.update(growth_reading(entry))
         result.append(item)
 
-    return result + skipped_warning(skipped)
+    return result + skipped_warning(skipped_for_mode(skipped, entry_type))
 
 
 def register_health_tools(mcp):
