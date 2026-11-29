@@ -5,6 +5,8 @@ returns the partial list. These tests seed such entries and check that every
 readable entry is still returned, plus a warning naming the unreadable ones.
 """
 
+from datetime import datetime, timezone
+
 from fastmcp import Client
 
 from huckleberry_mcp.server import mcp
@@ -13,6 +15,7 @@ from tests.conftest import CHILD
 
 BASE = 1768068000  # 2026-01-10T13:00:00-05:00
 DAY = {"start_date": "2026-01-10", "end_date": "2026-01-10"}
+DAY_RANGE = (datetime(2026, 1, 10, 5, tzinfo=timezone.utc), datetime(2026, 1, 11, 5, tzinfo=timezone.utc))
 
 
 def _seed_diapers(db, bad_index=None, bad_field=("color", "orange")):
@@ -171,14 +174,59 @@ async def test_old_format_growth_rows_point_to_the_repair_tool(api, db):
     assert "repair_growth_units" not in (await growth.get_growth_history(CHILD, **DAY))[-1]["warning"]
 
 
-def test_detection_only_reacts_to_its_own_trackers_log():
-    """Concurrent reads of other trackers must not trigger this tracker's re-read."""
+async def test_concurrent_reads_dont_trigger_each_others_re_read(api, db, monkeypatch):
+    """Two children read at once; only the one with a bad entry should take the re-read path."""
+    import asyncio
+
+    from huckleberry_mcp.tools import history
+    from tests.conftest import OTHER_CHILD
+
+    _seed_diapers(db)  # CHILD: clean
+    for i in range(3):  # OTHER_CHILD: one unreadable entry
+        row = {"mode": "pee", "start": BASE + i * 3600, "offset": 300.0}
+        if i == 0:
+            row["color"] = "orange"
+        db.seed(f"diaper/{OTHER_CHILD}/intervals/o{i}", row)
+
+    re_reads = []
+    original = history._tolerant_read
+
+    async def counting_tolerant_read(api_, source, child_uid, *args):
+        re_reads.append(child_uid)
+        return await original(api_, source, child_uid, *args)
+
+    monkeypatch.setattr(history, "_tolerant_read", counting_tolerant_read)
+
+    # The in-memory store never suspends, so make it yield between entries; otherwise the
+    # two reads would run back to back and never actually overlap.
+    from tests import fake_firestore
+
+    original_stream = fake_firestore.FakeQuery.stream
+
+    async def interleaving_stream(self):
+        async for snapshot in original_stream(self):
+            await asyncio.sleep(0)
+            yield snapshot
+
+    monkeypatch.setattr(fake_firestore.FakeQuery, "stream", interleaving_stream)
+    start, end = DAY_RANGE
+    clean, bad = await asyncio.gather(
+        history.read_history(api, "diaper", CHILD, start, end, None),
+        history.read_history(api, "diaper", OTHER_CHILD, start, end, None),
+    )
+    assert re_reads == [OTHER_CHILD]
+    assert len(clean[0]) == 5 and clean[1] == []
+    assert len(bad[0]) == 2 and len(bad[1]) == 1
+
+
+def test_capture_ignores_other_trackers_messages():
     import logging
 
-    from huckleberry_mcp.tools.history import LIBRARY_LOGGER, _FetchErrorCapture
+    from huckleberry_mcp.tools.history import _ACTIVE_CAPTURE, LIBRARY_LOGGER, _FetchErrorCapture
 
     capture = _FetchErrorCapture("diaper intervals")
     logger = logging.getLogger(LIBRARY_LOGGER)
+    token = _ACTIVE_CAPTURE.set(capture)
     logger.addHandler(capture)
     try:
         logger.error("Error fetching sleep intervals: %s", "boom")
@@ -187,6 +235,58 @@ def test_detection_only_reacts_to_its_own_trackers_log():
         assert len(capture.messages) == 1
     finally:
         logger.removeHandler(capture)
+        _ACTIVE_CAPTURE.reset(token)
+
+
+async def test_library_errors_still_reach_stderr_when_host_has_no_log_handlers(api, db, capsys, monkeypatch):
+    """Our capture handler must not swallow the library's own error output.
+
+    (pytest installs its own log handlers, so simulate a host that configured none.)
+    """
+    from huckleberry_mcp.tools import history
+
+    monkeypatch.setattr(history, "_host_has_handlers", lambda logger: False)
+    _seed_diapers(db, bad_index=1)
+    await diaper.get_diaper_history(CHILD, **DAY)
+    assert "Error fetching diaper intervals" in capsys.readouterr().err
+
+
+async def test_library_errors_not_duplicated_when_host_has_handlers(api, db, capsys, monkeypatch):
+    from huckleberry_mcp.tools import history
+
+    monkeypatch.setattr(history, "_host_has_handlers", lambda logger: True)
+    _seed_diapers(db, bad_index=1)
+    await diaper.get_diaper_history(CHILD, **DAY)
+    assert "Error fetching diaper intervals" not in capsys.readouterr().err
+
+
+async def test_unsupported_mode_is_named_plainly(api, db):
+    db.seed(f"feed/{CHILD}/intervals/f1", {"mode": "formula", "start": BASE, "offset": 300})
+    [skipped] = (await feeding.get_feeding_history(CHILD, **DAY))[-1]["skipped"]
+    assert skipped["problem"].startswith("unsupported mode 'formula'")
+    assert "Breast" not in skipped["problem"]
+
+
+async def test_malformed_batch_entries_are_reported_not_dropped(api, db):
+    db.seed(f"sleep/{CHILD}/intervals/batch1", {"multi": True, "data": {
+        "ok": {"start": BASE, "duration": 600, "offset": 300},
+        "null_entry": None,
+    }})
+    db.seed(f"sleep/{CHILD}/intervals/batch2", {"multi": True, "data": [
+        {"start": BASE + 3600, "duration": 1200, "offset": 300},
+    ]})
+    result = await sleep.get_sleep_history(CHILD, **DAY)
+    assert [e["duration_minutes"] for e in result[:-1]] == [10, 20]
+    [skipped] = result[-1]["skipped"]
+    assert "not a record (got None)" in skipped["problem"]
+
+
+async def test_undated_entries_are_not_described_as_in_range(api, db):
+    db.seed(f"sleep/{CHILD}/intervals/batch", {"multi": True, "data": {
+        "no_time": {"duration": 600, "offset": 300},
+    }})
+    warning = (await sleep.get_sleep_history(CHILD, **DAY))[-1]["warning"]
+    assert "in this range" not in warning and "no usable time" in warning
 
 
 def _fail_streams_for(monkeypatch, path, times):

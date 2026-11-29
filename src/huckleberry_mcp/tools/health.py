@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 
 from huckleberry_api.firebase_types import (
     FirebaseMedicationTypeDocument,
+    HealthDataMode,
     MedicationUnits,
     TemperatureUnits,
 )
@@ -19,6 +20,7 @@ from .timers import ensure_tracker_document
 
 TEMPERATURE_UNITS: tuple[TemperatureUnits, ...] = typing.get_args(TemperatureUnits)
 MEDICINE_UNITS: tuple[MedicationUnits, ...] = typing.get_args(MedicationUnits)
+HEALTH_ENTRY_TYPES: tuple[HealthDataMode, ...] = typing.get_args(HealthDataMode)
 
 
 @tool_errors("log temperature", health=True)
@@ -224,8 +226,7 @@ async def get_health_history(
         ValueError: If entry_type or a date is invalid
         Exception: When API fails
     """
-    if entry_type is not None:
-        require_choice(entry_type, ("temperature", "medication", "growth"), "entry_type")
+    type_filter = optional_choice(entry_type, HEALTH_ENTRY_TYPES, "entry_type")
 
     await validate_child_uid(child_uid)
     api = await get_authenticated_api()
@@ -236,7 +237,7 @@ async def get_health_history(
 
     result = []
     for entry in sorted(entries, key=lambda e: float(e.start)):
-        if entry_type is not None and entry.mode != entry_type:
+        if type_filter is not None and entry.mode != type_filter:
             continue
         item: Dict[str, Any] = {
             "type": entry.mode,
@@ -255,7 +256,7 @@ async def get_health_history(
             item.update(growth_reading(entry))
         result.append(item)
 
-    return result + skipped_warning(skipped_for_mode(skipped, entry_type))
+    return result + skipped_warning(skipped_for_mode(skipped, type_filter))
 
 
 def register_health_tools(mcp):
