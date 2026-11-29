@@ -104,19 +104,10 @@ SOURCES: Dict[str, HistorySource] = {
 }
 
 
-# The capture belonging to the history read running in the current asyncio task.
-# Library log records are emitted in the caller's task, so concurrent reads (other
-# trackers, or the same tracker for another child) never see each other's records.
-_ACTIVE_CAPTURE: contextvars.ContextVar["_FetchErrorCapture | None"] = contextvars.ContextVar(
-    "huckleberry_mcp_active_capture", default=None
-)
-
-
-class _FetchErrorCapture(logging.Handler):
-    """Collects this call's 'Error fetching <subject>: ...' log records."""
+class _FetchErrorCapture:
+    """Collects one history call's 'Error fetching <subject>: ...' log records."""
 
     def __init__(self, subject: str) -> None:
-        super().__init__(level=logging.ERROR)
         self.prefix = f"Error fetching {subject}"
         self.records: List[logging.LogRecord] = []
 
@@ -124,11 +115,60 @@ class _FetchErrorCapture(logging.Handler):
     def messages(self) -> List[str]:
         return [record.getMessage() for record in self.records]
 
-    def emit(self, record: logging.LogRecord) -> None:
-        if _ACTIVE_CAPTURE.get() is not self:
-            return
-        if record.getMessage().startswith(self.prefix):
+    def offer(self, record: logging.LogRecord) -> None:
+        if record.levelno >= logging.ERROR and record.getMessage().startswith(self.prefix):
             self.records.append(record)
+
+
+# The capture of the history read running in the current asyncio task. The library logs in
+# the caller's task, so concurrent reads (other trackers, or the same tracker for another
+# child) never see each other's records.
+_ACTIVE_CAPTURE: contextvars.ContextVar[_FetchErrorCapture | None] = contextvars.ContextVar(
+    "huckleberry_mcp_active_capture", default=None
+)
+
+
+class _LibraryLogDispatcher(logging.Handler):
+    """The single, permanent handler this module puts on the library's logger.
+
+    - Hands each record to the capture of the call that produced it (via the contextvar).
+    - Because any attached handler stops Python's last-resort stderr output, it does that job
+      itself: when the host configured no other handler, every library record at WARNING or
+      above is printed to stderr exactly once, as it would be without this module.
+    """
+
+    def emit(self, record: logging.LogRecord) -> None:
+        capture = _ACTIVE_CAPTURE.get()
+        if capture is not None:
+            capture.offer(record)
+        last_resort = logging.lastResort
+        if (
+            last_resort is not None
+            and record.levelno >= last_resort.level
+            and not _host_has_handlers(logging.getLogger(record.name))
+        ):
+            last_resort.handle(record)
+
+
+_DISPATCHER = _LibraryLogDispatcher()
+
+
+def _install_dispatcher() -> None:
+    library_logger = logging.getLogger(LIBRARY_LOGGER)
+    if _DISPATCHER not in library_logger.handlers:
+        library_logger.addHandler(_DISPATCHER)
+
+
+def _host_has_handlers(logger: logging.Logger) -> bool:
+    """Whether the host configured any handler (other than ours) that will see this logger's records."""
+    current: logging.Logger | None = logger
+    while current is not None:
+        if any(handler is not _DISPATCHER for handler in current.handlers):
+            return True
+        if not current.propagate:
+            return False
+        current = current.parent
+    return False
 
 
 def _start_of(data: Dict[str, Any]) -> Optional[float]:
@@ -144,7 +184,7 @@ def _problem_text(source: HistorySource, data: Dict[str, Any], error: Validation
     # For union types, re-validate against the one model this entry's mode selects, so the
     # message names the actual bad field instead of complaints from unrelated union members.
     mode = data.get("mode")
-    if source.models_by_mode and mode not in source.models_by_mode:
+    if source.models_by_mode and (not isinstance(mode, str) or mode not in source.models_by_mode):
         return f"unsupported mode {mode!r} (expected one of: {', '.join(source.models_by_mode)})"
     model = source.models_by_mode.get(mode) if isinstance(mode, str) else None
     if model is not None:
@@ -169,10 +209,14 @@ def _problem_text(source: HistorySource, data: Dict[str, Any], error: Validation
     return "; ".join(details) or str(error)
 
 
-def _skipped_item(source: HistorySource, data: Dict[str, Any], problem: str, tz: tzinfo | None) -> Dict[str, Any]:
+def _skipped_item(
+    source: HistorySource, data: Dict[str, Any], problem: str, tz: tzinfo | None, kind: str = "entry"
+) -> Dict[str, Any]:
+    """kind: "entry" (a dated entry), "undated" (no usable time) or "batch" (a malformed batch)."""
     start = _start_of(data)
     mode = data.get("mode")
     return {
+        "_kind": kind,
         "time": timestamp_to_local_iso(start, tz) if start is not None else None,
         "mode": mode if isinstance(mode, str) else None,
         "problem": problem,
@@ -220,30 +264,27 @@ async def _tolerant_read(
             batch_entries = []
             if batch is not None:
                 skipped.append(_skipped_item(
-                    source, {}, f"batched document {doc.id!r} has unreadable data ({type(batch).__name__})", tz
+                    source, {}, f"batched document {doc.id!r} has unreadable data ({type(batch).__name__})", tz,
+                    kind="batch",
                 ))
         for entry in batch_entries:
             if not isinstance(entry, dict):
                 # Report rather than silently drop
                 skipped.append(_skipped_item(
-                    source, {}, f"entry in batched document {doc.id!r} is not a record (got {entry!r})", tz
+                    source, {}, f"entry in batched document {doc.id!r} is not a record (got {entry!r})", tz,
+                    kind="batch",
                 ))
                 continue
             entry_start = _start_of(entry)
             if entry_start is None:
                 # Can't place it in any date range; report it (as having no time) rather than drop it
-                skipped.append(_skipped_item(source, entry, "entry has no valid start time", tz))
+                skipped.append(_skipped_item(source, entry, "entry has no valid start time", tz, kind="undated"))
             elif start_ts <= entry_start < end_ts:
                 take(entry)
 
     # Firestore maps are unordered: return skipped entries in time order (unknown times last)
     skipped.sort(key=lambda item: (item["_start"] is None, item["_start"] or 0.0))
     return entries, skipped
-
-
-def _host_has_handlers(logger: logging.Logger) -> bool:
-    """Whether the host configured any handler that will show the library's records."""
-    return logger.hasHandlers()
 
 
 async def read_history(
@@ -255,22 +296,13 @@ async def read_history(
     It is empty in the normal case, where the library's own result is returned unchanged.
     """
     source = SOURCES[tracker]
+    _install_dispatcher()
     capture = _FetchErrorCapture(source.log_subject)
-    library_logger = logging.getLogger(LIBRARY_LOGGER)
-    # Python prints records to stderr (logging.lastResort) only when no handler exists;
-    # adding ours would hide the library's errors, so forward them in that case.
-    host_has_handlers = _host_has_handlers(library_logger)
     token = _ACTIVE_CAPTURE.set(capture)
-    library_logger.addHandler(capture)
     try:
         entries = await getattr(api, source.method)(child_uid, start, end)
     finally:
-        library_logger.removeHandler(capture)
         _ACTIVE_CAPTURE.reset(token)
-
-    if not host_has_handlers and logging.lastResort is not None:
-        for record in capture.records:
-            logging.lastResort.handle(record)
 
     if not capture.records:
         return entries, []
@@ -288,18 +320,29 @@ def skipped_warning(skipped: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """The trailing warning item history tools append when entries couldn't be read."""
     if not skipped:
         return []
-    in_range = sum(1 for item in skipped if item["time"] is not None)
-    undated = len(skipped) - in_range
+    def count(kind: str) -> int:
+        return sum(1 for item in skipped if item["_kind"] == kind)
+
+    def entries(n: int) -> str:
+        return f"{n} stored entr{'y' if n == 1 else 'ies'}"
+
+    in_range, undated, batch = count("entry"), count("undated"), count("batch")
     parts = []
     if in_range:
         parts.append(
-            f"{in_range} stored entr{'y' if in_range == 1 else 'ies'} in this range could not be read "
-            f"and {'is' if in_range == 1 else 'are'} not included above."
+            f"{entries(in_range)} in this range could not be read and "
+            f"{'is' if in_range == 1 else 'are'} not included above."
         )
     if undated:
         parts.append(
-            f"{undated} stored entr{'y' if undated == 1 else 'ies'} with no usable time could not be "
-            "read (it can't be placed in any date range, so it is reported on every history read)."
+            f"{entries(undated)} with no usable time could not be read ("
+            f"{'it' if undated == 1 else 'they'} can't be placed in any date range, so "
+            f"{'it is' if undated == 1 else 'they are'} reported on every history read)."
+        )
+    if batch:
+        parts.append(
+            f"{batch} part{'' if batch == 1 else 's'} of batched records could not be read at all, so "
+            "entries from any date may be missing (reported on every history read)."
         )
     message = " ".join(parts) + (
         " They exist in the Huckleberry app but contain values the huckleberry-api library doesn't recognize."

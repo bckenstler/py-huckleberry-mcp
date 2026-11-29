@@ -222,19 +222,23 @@ async def test_concurrent_reads_dont_trigger_each_others_re_read(api, db, monkey
 def test_capture_ignores_other_trackers_messages():
     import logging
 
-    from huckleberry_mcp.tools.history import _ACTIVE_CAPTURE, LIBRARY_LOGGER, _FetchErrorCapture
+    from huckleberry_mcp.tools.history import (
+        _ACTIVE_CAPTURE,
+        LIBRARY_LOGGER,
+        _FetchErrorCapture,
+        _install_dispatcher,
+    )
 
+    _install_dispatcher()
     capture = _FetchErrorCapture("diaper intervals")
     logger = logging.getLogger(LIBRARY_LOGGER)
     token = _ACTIVE_CAPTURE.set(capture)
-    logger.addHandler(capture)
     try:
         logger.error("Error fetching sleep intervals: %s", "boom")
         assert capture.messages == []
         logger.error("Error fetching diaper intervals: %s", "boom")
         assert len(capture.messages) == 1
     finally:
-        logger.removeHandler(capture)
         _ACTIVE_CAPTURE.reset(token)
 
 
@@ -258,6 +262,76 @@ async def test_library_errors_not_duplicated_when_host_has_handlers(api, db, cap
     _seed_diapers(db, bad_index=1)
     await diaper.get_diaper_history(CHILD, **DAY)
     assert "Error fetching diaper intervals" not in capsys.readouterr().err
+
+
+async def test_parallel_reads_each_print_their_errors_once(api, db, capsys, monkeypatch):
+    """Two reads at once with no host logging: both errors reach stderr, each exactly once."""
+    import asyncio
+
+    from huckleberry_mcp.tools import history
+    from tests import fake_firestore
+
+    monkeypatch.setattr(history, "_host_has_handlers", lambda logger: False)
+    original_stream = fake_firestore.FakeQuery.stream
+
+    async def interleaving_stream(self):
+        async for snapshot in original_stream(self):
+            await asyncio.sleep(0)
+            yield snapshot
+
+    monkeypatch.setattr(fake_firestore.FakeQuery, "stream", interleaving_stream)
+    _seed_diapers(db, bad_index=1)
+    db.seed(f"sleep/{CHILD}/intervals/s_bad", {"start": BASE, "duration": "long", "offset": 300})
+    await asyncio.gather(
+        diaper.get_diaper_history(CHILD, **DAY), sleep.get_sleep_history(CHILD, **DAY)
+    )
+    err = capsys.readouterr().err
+    assert err.count("Error fetching diaper intervals") == 1
+    assert err.count("Error fetching sleep intervals") == 1
+
+
+async def test_other_library_warnings_still_reach_stderr_during_a_read(api, db, capsys, monkeypatch):
+    """Unrelated library records (e.g. a token warning) logged mid-read must not be hidden."""
+    import logging
+
+    from huckleberry_mcp.tools import history
+
+    monkeypatch.setattr(history, "_host_has_handlers", lambda logger: False)
+    original = api.list_diaper_intervals
+
+    async def noisy_list(*args):
+        logging.getLogger(history.LIBRARY_LOGGER).warning("token refresh failed, retrying")
+        return await original(*args)
+
+    monkeypatch.setattr(api, "list_diaper_intervals", noisy_list)
+    _seed_diapers(db)
+    await diaper.get_diaper_history(CHILD, **DAY)
+    assert capsys.readouterr().err.count("token refresh failed, retrying") == 1
+
+
+async def test_non_string_mode_does_not_crash_history(api, db):
+    """A list-valued mode used to raise TypeError and fail the whole history call."""
+    db.seed(f"feed/{CHILD}/intervals/ok", {
+        "mode": "bottle", "start": BASE, "bottleType": "Formula", "amount": 3, "units": "oz", "offset": 300,
+    })
+    db.seed(f"feed/{CHILD}/intervals/weird", {"mode": ["bottle"], "start": BASE + 60, "offset": 300})
+    _seed_health(db, "h_weird", mode={"kind": "growth"}, start=BASE, weight=5.0)
+
+    feed_result = await feeding.get_feeding_history(CHILD, **DAY)
+    assert [e["mode"] for e in feed_result[:-1]] == ["bottle"]
+    assert feed_result[-1]["skipped"][0]["problem"].startswith("unsupported mode ['bottle']")
+    health_result = await health.get_health_history(CHILD, **DAY)
+    assert health_result[-1]["skipped"][0]["problem"].startswith("unsupported mode {'kind': 'growth'}")
+
+
+async def test_batch_level_problems_are_not_called_undated_entries(api, db):
+    db.seed(f"sleep/{CHILD}/intervals/batch", {"multi": True, "data": {"bad": None}})
+    db.seed(f"sleep/{CHILD}/intervals/batch2", {"multi": True, "data": {
+        "a": {"duration": 60, "offset": 300}, "b": {"duration": 60, "offset": 300},
+    }})
+    warning = (await sleep.get_sleep_history(CHILD, **DAY))[-1]["warning"]
+    assert "1 part of batched records could not be read" in warning
+    assert "2 stored entries with no usable time could not be read (they can't be placed" in warning
 
 
 async def test_unsupported_mode_is_named_plainly(api, db):
@@ -325,3 +399,23 @@ async def test_transient_api_error_is_recovered_by_the_re_read(api, db, monkeypa
     _fail_streams_for(monkeypatch, f"diaper/{CHILD}/intervals", times=1)
     result = await diaper.get_diaper_history(CHILD, **DAY)
     assert len(result) == 5 and all("warning" not in item for item in result)
+
+
+def test_our_dispatcher_does_not_count_as_a_host_handler():
+    import logging
+
+    from huckleberry_mcp.tools.history import _DISPATCHER, _host_has_handlers
+
+    logger = logging.getLogger("hb_test_isolated.child")
+    parent = logging.getLogger("hb_test_isolated")
+    parent.propagate = False  # isolate from pytest's root handlers
+    logger.addHandler(_DISPATCHER)
+    try:
+        assert _host_has_handlers(logger) is False
+        extra = logging.NullHandler()
+        parent.addHandler(extra)
+        assert _host_has_handlers(logger) is True
+        parent.removeHandler(extra)
+    finally:
+        logger.removeHandler(_DISPATCHER)
+        parent.propagate = True

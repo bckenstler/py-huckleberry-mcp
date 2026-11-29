@@ -208,6 +208,7 @@ async def get_health_history(
         start_date: Start date in ISO format (YYYY-MM-DD), defaults to 30 days ago
         end_date: End date in ISO format (YYYY-MM-DD, inclusive), defaults to now
         entry_type: Optional filter - "temperature", "medication", or "growth"
+                    (omitted, null or "" means all types)
 
     Returns:
         List of dicts sorted by time. Every entry has:
