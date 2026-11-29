@@ -7,6 +7,7 @@ readable entry is still returned, plus a warning naming the unreadable ones.
 
 from datetime import datetime, timezone
 
+import pytest
 from fastmcp import Client
 
 from huckleberry_mcp.server import mcp
@@ -445,3 +446,65 @@ async def test_skipped_order_is_stable_when_times_tie(api, db):
         api, history.SOURCES["sleep"], CHILD, *DAY_RANGE, None
     )
     assert [item["_where"] for item in skipped] == ["batch/k1", "batch/k2", "batch/k3"]
+
+
+async def test_huge_bad_values_are_truncated_in_the_warning(api, db):
+    _seed_diapers(db, bad_index=1, bad_field=("color", "x" * 5000))
+    [skipped] = (await diaper.get_diaper_history(CHILD, **DAY))[-1]["skipped"]
+    assert len(skipped["problem"]) < 300 and "..." in skipped["problem"]
+
+
+def test_dispatcher_left_over_from_a_module_reload_is_replaced():
+    """A reload creates a new dispatcher; the stale one must be removed, not counted as the host's."""
+    import logging
+
+    from huckleberry_mcp.tools import history
+
+    class StaleDispatcher(logging.Handler):  # what an earlier copy of the module left behind
+        is_huckleberry_mcp_dispatcher = True
+
+        def emit(self, record):
+            pass
+
+    library_logger = logging.getLogger(history.LIBRARY_LOGGER)
+    stale = StaleDispatcher()
+    library_logger.addHandler(stale)
+    try:
+        history._install_dispatcher()
+        ours = [h for h in library_logger.handlers if history._is_dispatcher(h)]
+        assert ours == [history._DISPATCHER]
+        # And a marked handler never counts as the host's own
+        isolated = logging.getLogger("hb_test_reload")
+        isolated.propagate = False
+        isolated.addHandler(stale)
+        assert history._host_has_handlers(isolated) is False
+        isolated.removeHandler(stale)
+    finally:
+        library_logger.removeHandler(stale)
+
+
+@pytest.mark.parametrize("silence", ["disabled", "level", "filter", "global_disable"])
+async def test_history_stays_complete_when_the_library_logger_is_silenced(api, db, silence):
+    """If the host silences the library's logger, detection is impossible: always re-read instead."""
+    import logging
+
+    from huckleberry_mcp.tools import history
+
+    library_logger = logging.getLogger(history.LIBRARY_LOGGER)
+    saved = (library_logger.disabled, library_logger.level, list(library_logger.filters))
+    try:
+        if silence == "disabled":
+            library_logger.disabled = True
+        elif silence == "level":
+            library_logger.setLevel(logging.CRITICAL)
+        elif silence == "filter":
+            library_logger.addFilter(lambda record: False)
+        else:
+            logging.disable(logging.ERROR)
+        _seed_diapers(db, bad_index=1)
+        result = await diaper.get_diaper_history(CHILD, **DAY)
+    finally:
+        logging.disable(logging.NOTSET)
+        library_logger.disabled, _, library_logger.filters = saved[0], None, saved[2]
+        library_logger.setLevel(saved[1])
+    assert len(result) == 5 and "warning" in result[-1]

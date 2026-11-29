@@ -14,8 +14,10 @@ don't, so the tool can return complete history plus a warning.
 
 Known limits (inherent to detecting via the library's log, until #84 is fixed
 upstream):
-- If the host process raises the ``huckleberry_api`` logger above ERROR or
-  disables logging, no record is emitted and truncation can't be detected.
+- If the host stops the library's logger from emitting ERROR records (raises its
+  level, disables it, filters it, or calls ``logging.disable``), truncation can't
+  be detected from the log. ``read_history`` checks for that and then always does
+  the entry-by-entry read instead (correct, but one extra Firestore read).
 - The library logs the same message when a Firestore call fails
   (``GoogleAPICallError``). That also triggers the re-read: a transient error is
   recovered from, and a persistent one now raises (the tool reports
@@ -32,6 +34,7 @@ upstream):
 
 import contextvars
 import logging
+import reprlib
 from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 from typing import Any, Dict, List, Optional, Tuple
@@ -131,11 +134,16 @@ _ACTIVE_CAPTURE: contextvars.ContextVar[_FetchErrorCapture | None] = contextvars
 class _LibraryLogDispatcher(logging.Handler):
     """The single, permanent handler this module puts on the library's logger.
 
+    Identified by the ``is_huckleberry_mcp_dispatcher`` marker rather than by identity, so a
+    module reload (which creates a new class and instance) replaces the old one cleanly.
+
     - Hands each record to the capture of the call that produced it (via the contextvar).
     - Because any attached handler stops Python's last-resort stderr output, it does that job
       itself: when the host configured no other handler, every library record at WARNING or
       above is printed to stderr exactly once, as it would be without this module.
     """
+
+    is_huckleberry_mcp_dispatcher = True
 
     def emit(self, record: logging.LogRecord) -> None:
         capture = _ACTIVE_CAPTURE.get()
@@ -153,22 +161,47 @@ class _LibraryLogDispatcher(logging.Handler):
 _DISPATCHER = _LibraryLogDispatcher()
 
 
+def _is_dispatcher(handler: logging.Handler) -> bool:
+    return getattr(handler, "is_huckleberry_mcp_dispatcher", False) is True
+
+
 def _install_dispatcher() -> None:
     library_logger = logging.getLogger(LIBRARY_LOGGER)
+    for handler in list(library_logger.handlers):
+        if _is_dispatcher(handler) and handler is not _DISPATCHER:
+            library_logger.removeHandler(handler)  # left over from a module reload
     if _DISPATCHER not in library_logger.handlers:
         library_logger.addHandler(_DISPATCHER)
+
+
+def _library_can_report_errors() -> bool:
+    """Whether the library's ERROR records will reach our dispatcher (see module docstring)."""
+    library_logger = logging.getLogger(LIBRARY_LOGGER)
+    return (
+        not library_logger.disabled
+        and not library_logger.filters
+        and library_logger.isEnabledFor(logging.ERROR)
+    )
 
 
 def _host_has_handlers(logger: logging.Logger) -> bool:
     """Whether the host configured any handler (other than ours) that will see this logger's records."""
     current: logging.Logger | None = logger
     while current is not None:
-        if any(handler is not _DISPATCHER for handler in current.handlers):
+        if any(not _is_dispatcher(handler) for handler in current.handlers):
             return True
         if not current.propagate:
             return False
         current = current.parent
     return False
+
+
+_SHORT_REPR = reprlib.Repr(maxstring=60, maxother=60, maxlist=5, maxdict=5, maxlevel=2)
+
+
+def _short(value: Any) -> str:
+    """A bounded repr, so one huge stored value can't flood the tool output."""
+    return _SHORT_REPR.repr(value)
 
 
 def _start_of(data: Dict[str, Any]) -> Optional[float]:
@@ -185,7 +218,7 @@ def _problem_text(source: HistorySource, data: Dict[str, Any], error: Validation
     # message names the actual bad field instead of complaints from unrelated union members.
     mode = data.get("mode")
     if source.models_by_mode and (not isinstance(mode, str) or mode not in source.models_by_mode):
-        return f"unsupported mode {mode!r} (expected one of: {', '.join(source.models_by_mode)})"
+        return f"unsupported mode {_short(mode)} (expected one of: {', '.join(source.models_by_mode)})"
     model = source.models_by_mode.get(mode) if isinstance(mode, str) else None
     if model is not None:
         try:
@@ -203,7 +236,7 @@ def _problem_text(source: HistorySource, data: Dict[str, Any], error: Validation
     details = []
     for location, issues in list(grouped.items())[:3]:
         value = issues[0].get("input")
-        got = "" if isinstance(value, dict) else f" (got {value!r})"
+        got = "" if isinstance(value, dict) else f" (got {_short(value)})"
         message = issues[0].get("msg") if len(issues) == 1 else "Invalid value"
         details.append(f"{location}: {message}{got}")
     return "; ".join(details) or str(error)
@@ -281,7 +314,7 @@ async def _tolerant_read(
             if not isinstance(entry, dict):
                 # Report rather than silently drop
                 skipped.append(_skipped_item(
-                    source, {}, f"entry in batched document {doc.id!r} is not a record (got {entry!r})", tz,
+                    source, {}, f"entry in batched document {doc.id!r} is not a record (got {_short(entry)})", tz,
                     kind="batch", where=where,
                 ))
                 continue
@@ -309,6 +342,9 @@ async def read_history(
     It is empty in the normal case, where the library's own result is returned unchanged.
     """
     source = SOURCES[tracker]
+    if not _library_can_report_errors():
+        # Truncation would be invisible, so read entry by entry every time
+        return await _tolerant_read(api, source, child_uid, start, end, tz)
     _install_dispatcher()
     capture = _FetchErrorCapture(source.log_subject)
     token = _ACTIVE_CAPTURE.set(capture)

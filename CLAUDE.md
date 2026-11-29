@@ -61,9 +61,10 @@ These are real huckleberry-api 0.5 behaviours; each has a test, don't remove the
   a failure names the broken assumption, and a "Good news" failure means upstream #84 is fixed
   and the guard can be simplified.
   Filtered history tools must pass `skipped` through `skipped_for_mode` so they only warn
-  about entries of the kind asked for. Known limit: if the host silences the library's logger,
-  detection is off. A persistent `GoogleAPICallError` intentionally surfaces as a tool error
-  instead of an empty history.
+  about entries of the kind asked for. If the host silences the library's logger (level,
+  `disabled`, filters, `logging.disable`), detection is impossible, so `read_history` always
+  does the entry-by-entry read instead. A persistent `GoogleAPICallError` intentionally
+  surfaces as a tool error instead of an empty history.
   Detection is per call (a contextvar), so concurrent reads don't trigger each other. One
   permanent `_LibraryLogDispatcher` on the library logger routes records to the calling read
   and, when the host has no handler of its own, prints every library WARNING+ record to stderr
