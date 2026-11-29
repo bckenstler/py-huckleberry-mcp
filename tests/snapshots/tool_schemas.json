@@ -1,0 +1,1977 @@
+{
+  "cancel_activity": {
+    "description": "Cancel and discard the activity timer.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    activity: Optional activity name; defaults to whichever activity is active\n\nReturns:\n    Dict with keys: success (bool), message (str), activity (str), timestamp (str)\n\nRaises:\n    Exception: If no active activity timer exists, or API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "activity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "child_uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "cancel_feeding": {
+    "description": "Cancel and discard a feeding tracking session.\n\nEnds the active feeding session without saving it. The session data is discarded.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n\nReturns:\n    Dict with keys:\n    - success (bool): True if session cancelled\n    - message (str): Human-readable confirmation\n    - timestamp (str): Cancellation time in local ISO format\n\nRaises:\n    ValueError: If child_uid is invalid\n    Exception: If no active feeding session exists (running or paused), or API fails\n\nPrecondition:\n    A feeding session must be active (running or paused).",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "cancel_pump": {
+    "description": "Cancel and discard the active pumping timer.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n\nReturns:\n    Dict with keys: success (bool), message (str), timestamp (str)\n\nRaises:\n    Exception: If no active pump session exists, or API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "cancel_sleep": {
+    "description": "Cancel and discard a sleep tracking session.\n\nEnds the active sleep session without saving it. The session data is discarded.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n\nReturns:\n    Dict with keys:\n    - success (bool): True if session cancelled\n    - message (str): Human-readable confirmation\n    - timestamp (str): Cancellation time in local ISO format\n\nRaises:\n    ValueError: If child_uid is invalid\n    Exception: If no active sleep session exists (running or paused), or API fails\n\nPrecondition:\n    A sleep session must be active (running or paused).",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "complete_activity": {
+    "description": "Stop the activity timer and save it to history.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    activity: Optional activity name; defaults to whichever activity is active\n    notes: Optional notes\n    end_time: Optional corrected end time in ISO format (defaults to pause time or now)\n\nReturns:\n    Dict with keys: success (bool), message (str), activity (str), timestamp (str)\n\nRaises:\n    Exception: If no active activity timer exists, or API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "activity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "child_uid": {
+          "type": "string"
+        },
+        "end_time": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "complete_feeding": {
+    "description": "Complete and save a feeding tracking session.\n\nEnds the active feeding session and saves it to the child's feeding history.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    start_time: Optional corrected session start in ISO format\n    end_time: Optional end of the current side segment in ISO format (defaults to now)\n\nReturns:\n    Dict with keys:\n    - success (bool): True if session completed and saved\n    - message (str): Human-readable confirmation\n    - timestamp (str): Completion time in local ISO format\n\nRaises:\n    ValueError: If child_uid or a time is invalid\n    Exception: If no active feeding session exists (running or paused), or API fails\n\nPrecondition:\n    A feeding session must be active (running or paused).",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "end_time": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "start_time": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "complete_pump": {
+    "description": "Stop the pumping timer and save the session with the amounts pumped.\n\nGive either total_amount, or per-side left_amount/right_amount.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    left_amount: Amount pumped from the left side\n    right_amount: Amount pumped from the right side\n    total_amount: Total amount pumped (alternative to per-side amounts)\n    units: \"oz\" or \"ml\" (defaults to the units set on the timer, else \"ml\")\n    notes: Optional notes\n    end_time: Optional corrected end time in ISO format (defaults to pause time or now)\n\nReturns:\n    Dict with keys: success (bool), message (str), total_amount (float), units (str), timestamp (str)\n\nRaises:\n    ValueError: If amounts are missing/conflicting/negative or units invalid\n    Exception: If no active pump session exists, or API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "end_time": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "left_amount": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "right_amount": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "total_amount": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "units": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "complete_sleep": {
+    "description": "Complete and save a sleep tracking session.\n\nEnds the active sleep session and saves it to the child's sleep history.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    start_time: Optional corrected start time in ISO format (defaults to the timer's start)\n    end_time: Optional corrected end time in ISO format (defaults to the pause time\n              if paused, otherwise now)\n\nReturns:\n    Dict with keys:\n    - success (bool): True if session completed and saved\n    - message (str): Human-readable confirmation\n    - timestamp (str): Completion time in local ISO format\n\nRaises:\n    ValueError: If child_uid or a time is invalid, or end_time precedes start_time\n    Exception: If no active sleep session exists (running or paused), or API fails\n\nPrecondition:\n    A sleep session must be active (running or paused).",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "end_time": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "start_time": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "get_active_timers": {
+    "description": "Show which timers (sleep, breastfeeding, pumping, activity) are currently running or paused.\n\nUse this before pause/resume/complete/cancel calls to check what is in progress.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n\nReturns:\n    Dict with keys:\n    - sleep (dict): state (\"idle\", \"running\", \"paused\"), start_time (str | None)\n    - feeding (dict): state, start_time, active_side (\"left\"/\"right\"/None),\n      left_duration_minutes, right_duration_minutes (time accumulated on each\n      side before the current segment)\n    - pump (dict): state, start_time\n    - activity (dict): state, activity (mode name or None), start_time\n\nRaises:\n    ValueError: If child_uid is invalid\n    Exception: When API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "get_activity_history": {
+    "description": "Get activity history.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    start_date: Start date in ISO format (YYYY-MM-DD), defaults to 7 days ago\n    end_date: End date in ISO format (YYYY-MM-DD, inclusive), defaults to now\n    activity: Optional filter to a single activity\n\nReturns:\n    List of dicts sorted by time, each containing:\n    - activity (str)\n    - start_time (str): Local ISO start time\n    - end_time (str | None): Local ISO end time when a duration is recorded\n    - duration_minutes (int | None)\n    - notes (str | None)\n\n    If some stored entries can't be read (values the huckleberry-api library doesn't\n    recognize), every readable entry is still returned and one final item is appended:\n    {\"warning\": str, \"skipped\": [{\"time\": str | None, \"mode\": str | None, \"problem\": str}, ...]}\n    (at most 20 listed; \"more_skipped\": int counts any others).\n    Tell the user about it rather than ignoring it.\n\nRaises:\n    ValueError: If activity or a date is invalid\n    Exception: When API fails",
+    "output_schema": {
+      "properties": {
+        "result": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "x-fastmcp-wrap-result": true
+    },
+    "parameters": {
+      "properties": {
+        "activity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "child_uid": {
+          "type": "string"
+        },
+        "end_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "start_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "get_child_name": {
+    "description": "Get a child's name from their UID.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n\nReturns:\n    The child's name as a string, or None if child_uid not found\n\nRaises:\n    Exception: When API authentication fails or request errors",
+    "output_schema": {
+      "properties": {
+        "result": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "x-fastmcp-wrap-result": true
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "get_diaper_history": {
+    "description": "Get diaper change and potty history for a child.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    start_date: Start date in ISO format (YYYY-MM-DD), defaults to 7 days ago\n    end_date: End date in ISO format (YYYY-MM-DD, inclusive), defaults to now\n\nReturns:\n    List of dicts sorted by time, each containing:\n    - timestamp (str): Event time in local ISO format\n    - mode (str): \"pee\", \"poo\", \"both\", or \"dry\"\n    - is_potty (bool): True for potty-training events, False for diaper changes\n    - how_it_happened (str | None): Potty result (\"wentPotty\", \"accident\", \"satButDry\")\n    - pee_amount (str | None): \"little\", \"medium\" or \"big\" if recorded\n    - poo_amount (str | None): \"little\", \"medium\" or \"big\" if recorded\n    - color (str | None): Poo color if recorded\n    - consistency (str | None): Poo consistency if recorded\n    - diaper_rash (bool): Whether diaper rash was recorded\n    - notes (str | None): Notes if recorded\n\n    If some stored entries can't be read (values the huckleberry-api library doesn't\n    recognize), every readable entry is still returned and one final item is appended:\n    {\"warning\": str, \"skipped\": [{\"time\": str | None, \"mode\": str | None, \"problem\": str}, ...]}\n    (at most 20 listed; \"more_skipped\": int counts any others).\n    Tell the user about it rather than ignoring it.\n\nRaises:\n    ValueError: If a date is malformed\n    Exception: When API fails",
+    "output_schema": {
+      "properties": {
+        "result": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "x-fastmcp-wrap-result": true
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "end_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "start_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "get_feeding_history": {
+    "description": "Get feeding history (breastfeeding, bottle and solids) for a child.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    start_date: Start date in ISO format (YYYY-MM-DD), defaults to 7 days ago\n    end_date: End date in ISO format (YYYY-MM-DD, inclusive), defaults to now\n\nReturns:\n    List of dicts sorted by start time. Every entry has:\n    - mode (str): \"breast\", \"bottle\" or \"solids\"\n    - start_time (str): Feeding start time in local ISO format\n    - notes (str | None): Notes if recorded\n    - left_duration_minutes, right_duration_minutes (int for breast entries, None otherwise)\n    Breast entries also have:\n    - last_side (str)\n    Bottle entries also have:\n    - amount (float | None), units (str), bottle_type (str)\n    Solids entries also have:\n    - foods (list[str]): Food names (alphabetical), reactions (list[str]): e.g. [\"LOVED\"]\n\n    If some stored entries can't be read (values the huckleberry-api library doesn't\n    recognize), every readable entry is still returned and one final item is appended:\n    {\"warning\": str, \"skipped\": [{\"time\": str | None, \"mode\": str | None, \"problem\": str}, ...]}\n    (at most 20 listed; \"more_skipped\": int counts any others).\n    Tell the user about it rather than ignoring it.\n\nRaises:\n    ValueError: If a date is malformed\n    Exception: When API fails",
+    "output_schema": {
+      "properties": {
+        "result": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "x-fastmcp-wrap-result": true
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "end_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "start_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "get_growth_history": {
+    "description": "Get growth measurement history for a child.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    start_date: Start date in ISO format (YYYY-MM-DD), defaults to 30 days ago\n    end_date: End date in ISO format (YYYY-MM-DD, inclusive), defaults to now\n\nReturns:\n    List of dicts sorted by time, each containing:\n    - timestamp (str): Measurement time in local ISO format\n    - weight (float | None), height (float | None), head (float | None)\n    - weight_units, height_units, head_units (str | None): \"lb\"/\"kg\", \"in\"/\"cm\", \"in\"/\"cm\"\n    - weight_display (str | None): Imperial weight as pounds and ounces\n\n    If some stored entries can't be read (values the huckleberry-api library doesn't\n    recognize), every readable entry is still returned and one final item is appended:\n    {\"warning\": str, \"skipped\": [{\"time\": str | None, \"mode\": str | None, \"problem\": str}, ...]}\n    (at most 20 listed; \"more_skipped\": int counts any others).\n    Tell the user about it rather than ignoring it.\n\nRaises:\n    ValueError: If a date is malformed\n    Exception: When API fails",
+    "output_schema": {
+      "properties": {
+        "result": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "x-fastmcp-wrap-result": true
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "end_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "start_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "get_health_history": {
+    "description": "Get temperature, medicine and growth history for a child.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    start_date: Start date in ISO format (YYYY-MM-DD), defaults to 30 days ago\n    end_date: End date in ISO format (YYYY-MM-DD, inclusive), defaults to now\n    entry_type: Optional filter - \"temperature\", \"medication\", or \"growth\"\n                (omitted, null or \"\" means all types)\n\nReturns:\n    List of dicts sorted by time. Every entry has:\n    - type (str): \"temperature\", \"medication\" or \"growth\"\n    - timestamp (str): Time in local ISO format\n    Temperature entries: temperature (float), units (str), notes (str | None)\n    Medication entries: medicine_name (str), amount (float), units (str | None), notes (str)\n    Growth entries: same fields as get_growth_history (heights in inches or cm)\n\n    If some stored entries can't be read (values the huckleberry-api library doesn't\n    recognize), every readable entry is still returned and one final item is appended:\n    {\"warning\": str, \"skipped\": [{\"time\": str | None, \"mode\": str | None, \"problem\": str}, ...]}\n    (at most 20 listed; \"more_skipped\": int counts any others).\n    Tell the user about it rather than ignoring it.\n\nRaises:\n    ValueError: If entry_type or a date is invalid\n    Exception: When API fails",
+    "output_schema": {
+      "properties": {
+        "result": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "x-fastmcp-wrap-result": true
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "end_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "entry_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "start_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "get_latest_growth": {
+    "description": "Get the latest growth measurements for a child.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n\nReturns:\n    Dict with keys (when measurements exist):\n    - weight (float | None): Latest weight (decimal pounds or kg)\n    - height (float | None): Latest height (inches or cm)\n    - head (float | None): Latest head circumference (inches or cm)\n    - weight_units (str | None): \"lb\" or \"kg\"\n    - height_units (str | None): \"in\" or \"cm\"\n    - head_units (str | None): \"in\" or \"cm\"\n    - weight_display (str | None): Imperial weight as pounds and ounces, e.g. \"6 lb 3 oz\"\n    - timestamp (str): Measurement time in local ISO format\n\n    OR when no measurements exist:\n    - message (str): \"No growth measurements found for this child\"\n\nRaises:\n    Exception: When API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "get_pump_history": {
+    "description": "Get pumping history.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    start_date: Start date in ISO format (YYYY-MM-DD), defaults to 7 days ago\n    end_date: End date in ISO format (YYYY-MM-DD, inclusive), defaults to now\n\nReturns:\n    List of dicts sorted by time, each containing:\n    - start_time (str): Session start in local ISO format\n    - duration_minutes (int): Session length in minutes (0 if not recorded)\n    - left_amount (float | None), right_amount (float | None): Per-side amounts\n      (None when only a total was recorded)\n    - total_amount (float): Total amount pumped\n    - units (str): \"oz\" or \"ml\"\n    - notes (str | None)\n\n    If some stored entries can't be read (values the huckleberry-api library doesn't\n    recognize), every readable entry is still returned and one final item is appended:\n    {\"warning\": str, \"skipped\": [{\"time\": str | None, \"mode\": str | None, \"problem\": str}, ...]}\n    (at most 20 listed; \"more_skipped\": int counts any others).\n    Tell the user about it rather than ignoring it.\n\nRaises:\n    ValueError: If a date is malformed\n    Exception: When API fails",
+    "output_schema": {
+      "properties": {
+        "result": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "x-fastmcp-wrap-result": true
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "end_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "start_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "get_sleep_history": {
+    "description": "Get sleep history for a child.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    start_date: Start date in ISO format (YYYY-MM-DD), defaults to 7 days ago\n    end_date: End date in ISO format (YYYY-MM-DD, inclusive), defaults to now\n\nReturns:\n    List of dicts sorted by start time, each containing:\n    - start_time (str): Sleep start time in local ISO format\n    - end_time (str): Sleep end time in local ISO format\n    - duration_minutes (int): Total sleep duration in minutes\n    - notes (str | None): Notes if recorded\n\n    If some stored entries can't be read (values the huckleberry-api library doesn't\n    recognize), every readable entry is still returned and one final item is appended:\n    {\"warning\": str, \"skipped\": [{\"time\": str | None, \"mode\": str | None, \"problem\": str}, ...]}\n    (at most 20 listed; \"more_skipped\": int counts any others).\n    Tell the user about it rather than ignoring it.\n\nRaises:\n    ValueError: If a date is malformed\n    Exception: When API fails",
+    "output_schema": {
+      "properties": {
+        "result": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "x-fastmcp-wrap-result": true
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "end_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "start_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "list_children": {
+    "description": "List all child profiles registered in the Huckleberry account.\n\nUse this tool first to get child_uid values needed by other tools.\n\nReturns:\n    List of dicts, each containing:\n    - uid (str): Unique identifier for the child, required by all other tools\n    - name (str | None): Child's display name\n    - birth_date (str | None): Child's birth date as stored by the app\n\nRaises:\n    Exception: When API authentication fails or request errors",
+    "output_schema": {
+      "properties": {
+        "result": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "x-fastmcp-wrap-result": true
+    },
+    "parameters": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  "list_medicines": {
+    "description": "List the medicines saved for a child (the names selectable in the app).\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n\nReturns:\n    List of dicts, each containing:\n    - name (str): Medicine name (use with log_medicine)\n    - last_amount (float | None): Most recently recorded dose amount, if any\n    - last_units (str | None): Units of that dose, if any\n\nRaises:\n    Exception: When API fails",
+    "output_schema": {
+      "properties": {
+        "result": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "x-fastmcp-wrap-result": true
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "log_activity": {
+    "description": "Log a completed activity without using the timer.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    activity: One of \"bath\", \"tummyTime\", \"storyTime\", \"screenTime\", \"skinToSkin\",\n              \"outdoorPlay\", \"indoorPlay\", \"brushTeeth\" (spaces/underscores are ok)\n    start_time: Start time in ISO format. Defaults to now.\n    duration_minutes: Optional duration in minutes (alternative to end_time)\n    end_time: Optional end time in ISO format (alternative to duration_minutes)\n    notes: Optional notes\n\nReturns:\n    Dict with keys:\n    - success (bool), message (str)\n    - activity (str): Normalized activity name\n    - start_time (str): Local ISO start time\n    - duration_minutes (int | None)\n\nRaises:\n    ValueError: If activity is invalid, both end_time and duration_minutes are given,\n                or end_time is before start_time\n    Exception: If a timer for the same activity is running or paused, or API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "activity": {
+          "type": "string"
+        },
+        "child_uid": {
+          "type": "string"
+        },
+        "duration_minutes": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "end_time": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "start_time": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid",
+        "activity"
+      ],
+      "type": "object"
+    }
+  },
+  "log_bottle_feeding": {
+    "description": "Log a bottle feeding session.\n\nRecords a bottle feeding with the specified amount and content type. Supports\nretroactive logging by providing an optional timestamp.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    amount: Amount fed (in the specified units)\n    bottle_type: What was fed - one of \"Formula\", \"Breast Milk\", \"Tube Feeding\",\n                 \"Cow Milk\", \"Goat Milk\", \"Soy Milk\", or \"Other\"\n    units: Measurement units - \"oz\" (ounces) or \"ml\" (milliliters)\n    timestamp: When the feeding occurred in ISO format (e.g., \"2026-01-30T14:30:00\").\n               Defaults to current time if not provided.\n    notes: Optional notes about the feeding\n\nReturns:\n    Dict with keys:\n    - success (bool): True if feeding was logged\n    - message (str): Human-readable confirmation\n    - amount (float): Amount fed\n    - units (str): Measurement units used\n    - bottle_type (str): Type of feeding\n    - timestamp (str): Logged feeding time in local ISO format\n\nRaises:\n    ValueError: If bottle_type or units are invalid, or amount is not positive\n    Exception: When API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "amount": {
+          "type": "number"
+        },
+        "bottle_type": {
+          "default": "Formula",
+          "type": "string"
+        },
+        "child_uid": {
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "timestamp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "units": {
+          "default": "oz",
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid",
+        "amount"
+      ],
+      "type": "object"
+    }
+  },
+  "log_breastfeeding": {
+    "description": "Directly log a completed breastfeeding session without using the timer.\n\nUseful for retroactive logging or importing past feeding data. Does not\nrequire an active timer session.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    start_time: Feeding start time in ISO format (e.g., \"2026-01-30T14:30:00\" or \"2026-01-30T14:30:00Z\")\n    left_duration_minutes: Duration on left breast in minutes (optional)\n    right_duration_minutes: Duration on right breast in minutes (optional)\n    end_time: Feeding end time in ISO format (optional, alternative to specifying durations)\n    last_side: Which side finished on (\"left\" or \"right\"). Required if using end_time\n               (the whole duration is assigned to that side); otherwise defaults to\n               the side with the longer duration.\n    notes: Optional notes about the feeding\n\nReturns:\n    Dict with keys:\n    - success (bool): True if feeding was logged\n    - message (str): Human-readable confirmation\n    - start_time (str): Logged start time in local ISO format\n    - left_duration_minutes (int): Duration on left breast\n    - right_duration_minutes (int): Duration on right breast\n    - total_duration_minutes (int): Combined duration from both sides\n    - last_side (str): Which side finished on (\"left\" or \"right\")\n\nRaises:\n    ValueError: If invalid combination of parameters provided (e.g., both end_time and durations)\n    Exception: When API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "end_time": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "last_side": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "left_duration_minutes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "right_duration_minutes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "start_time": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid",
+        "start_time"
+      ],
+      "type": "object"
+    }
+  },
+  "log_diaper": {
+    "description": "Log a diaper change.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    mode: Diaper mode - \"pee\", \"poo\", \"both\", or \"dry\"\n    pee_amount: Pee amount - \"little\", \"medium\", or \"big\" (optional)\n    poo_amount: Poo amount - \"little\", \"medium\", or \"big\" (optional)\n    color: Color of poo - \"yellow\", \"brown\", \"black\", \"green\", \"red\", or \"gray\" (optional)\n    consistency: Consistency of poo - \"solid\", \"loose\", \"runny\", \"mucousy\", \"hard\", \"pebbles\", or \"diarrhea\" (optional)\n    diaper_rash: Whether baby has diaper rash (default False)\n    notes: Optional notes about this diaper change\n    timestamp: Optional timestamp in ISO format for retroactive logging. If not provided, uses current time.\n\nReturns:\n    Dict with keys:\n    - success (bool): True if diaper change was logged\n    - message (str): Human-readable confirmation\n    - mode (str): The logged mode (\"pee\", \"poo\", \"both\", or \"dry\")\n    - color (str | None): Color if provided, None otherwise\n    - consistency (str | None): Consistency if provided, None otherwise\n    - timestamp (str): Logged time in local ISO format\n\nRaises:\n    ValueError: If mode, color, consistency, or amount values are invalid\n    Exception: When API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "consistency": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "diaper_rash": {
+          "default": false,
+          "type": "boolean"
+        },
+        "mode": {
+          "default": "both",
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "pee_amount": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "poo_amount": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "timestamp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "log_growth": {
+    "description": "Log growth measurements.\n\nAt least one measurement (weight, height, or head) must be provided.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    weight: Weight measurement (decimal pounds if imperial - e.g. 6 lb 3 oz is 6.1875 -\n            or kg if metric) (optional)\n    height: Height/length measurement (inches if imperial, cm if metric) (optional)\n    head: Head circumference (inches if imperial, cm if metric) (optional)\n    units: Measurement system - \"imperial\" or \"metric\" (default \"imperial\")\n    timestamp: Optional timestamp in ISO format for retroactive logging. If not provided, uses current time.\n\nReturns:\n    Dict with keys:\n    - success (bool): True if measurements were logged\n    - message (str): Human-readable confirmation with recorded values\n    - weight (float | None): Logged weight value, None if not provided\n    - height (float | None): Logged height value, None if not provided\n    - head (float | None): Logged head circumference, None if not provided\n    - units (str): Measurement system used (\"imperial\" or \"metric\")\n    - timestamp (str): Logged time in local ISO format\n\nRaises:\n    ValueError: If units is invalid, no measurements provided, or a measurement is not positive\n    Exception: When API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "head": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "height": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "timestamp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "units": {
+          "default": "imperial",
+          "type": "string"
+        },
+        "weight": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "log_medicine": {
+    "description": "Log a medicine dose.\n\nThe medicine is matched case-insensitively against the child's saved medicines\n(see list_medicines). If no saved medicine has that name, it is added.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    medicine_name: Medicine name, e.g. \"Vitamin D\" or \"Tylenol\"\n    amount: Optional dose amount (requires units)\n    units: Dose units - \"ml\", \"oz\", \"tsp\", or \"drops\" (required if amount is given)\n    notes: Optional notes\n    timestamp: When it was given in ISO format. Defaults to now.\n\nReturns:\n    Dict with keys:\n    - success (bool): True if logged\n    - message (str): Human-readable confirmation\n    - medicine_name (str): Name of the medicine logged\n    - created_medicine (bool): True if the medicine was newly added for this child\n    - amount (float | None), units (str | None)\n    - timestamp (str): Logged time in local ISO format\n\nRaises:\n    ValueError: If medicine_name is empty, units is invalid, or amount is given without units\n    Exception: When API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "amount": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "child_uid": {
+          "type": "string"
+        },
+        "medicine_name": {
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "timestamp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "units": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid",
+        "medicine_name"
+      ],
+      "type": "object"
+    }
+  },
+  "log_potty": {
+    "description": "Log a potty-training event.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    how_it_happened: \"wentPotty\" (used the potty), \"accident\", or \"satButDry\"\n    mode: What happened - \"pee\", \"poo\", \"both\", or \"dry\" (default \"pee\")\n    pee_amount: Pee amount - \"little\", \"medium\", or \"big\" (optional)\n    poo_amount: Poo amount - \"little\", \"medium\", or \"big\" (optional)\n    color: Color of poo - \"yellow\", \"brown\", \"black\", \"green\", \"red\", or \"gray\" (optional)\n    consistency: Consistency of poo - \"solid\", \"loose\", \"runny\", \"mucousy\", \"hard\", \"pebbles\", or \"diarrhea\" (optional)\n    notes: Optional notes\n    timestamp: Optional time in ISO format. Defaults to now.\n\nReturns:\n    Dict with keys:\n    - success (bool): True if logged\n    - message (str): Human-readable confirmation\n    - mode (str): The logged mode\n    - how_it_happened (str): The logged result\n    - timestamp (str): Logged time in local ISO format\n\nRaises:\n    ValueError: If any value is invalid\n    Exception: When API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "consistency": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "how_it_happened": {
+          "type": "string"
+        },
+        "mode": {
+          "default": "pee",
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "pee_amount": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "poo_amount": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "timestamp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid",
+        "how_it_happened"
+      ],
+      "type": "object"
+    }
+  },
+  "log_pump": {
+    "description": "Log a completed pumping session without using the timer.\n\nGive either total_amount, or per-side left_amount/right_amount.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    start_time: Session start in ISO format. Defaults to now.\n    duration_minutes: Optional session length in minutes\n    left_amount: Amount pumped from the left side\n    right_amount: Amount pumped from the right side\n    total_amount: Total amount pumped (alternative to per-side amounts)\n    units: \"oz\" (default) or \"ml\"\n    notes: Optional notes\n\nReturns:\n    Dict with keys:\n    - success (bool): True if logged\n    - message (str): Human-readable confirmation\n    - total_amount (float): Total amount pumped\n    - units (str): Units used\n    - start_time (str): Session start in local ISO format\n\nRaises:\n    ValueError: If amounts are missing/conflicting/negative or units invalid\n    Exception: When API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "duration_minutes": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "left_amount": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "right_amount": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "start_time": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "total_amount": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "units": {
+          "default": "oz",
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "log_sleep": {
+    "description": "Directly log a completed sleep session without using the timer.\n\nUseful for retroactive logging or importing sleep data. Does not require\nan active timer session.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    start_time: Sleep start time in ISO format (e.g., \"2026-01-30T14:30:00\" or \"2026-01-30T14:30:00Z\").\n                Times without an offset are interpreted in the user's timezone.\n    end_time: Sleep end time in ISO format (optional if duration_minutes provided)\n    duration_minutes: Sleep duration in minutes (optional if end_time provided)\n    notes: Optional notes to attach to the sleep entry\n\nReturns:\n    Dict with keys:\n    - success (bool): True if sleep was logged\n    - message (str): Human-readable confirmation\n    - start_time (str): Logged start time in local ISO format\n    - end_time (str): Logged end time in local ISO format\n    - duration_minutes (int): Total sleep duration in minutes\n\nRaises:\n    ValueError: If neither end_time nor duration_minutes is provided, if both are\n                provided, or if the end is not after the start\n    Exception: When API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "duration_minutes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "end_time": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "start_time": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid",
+        "start_time"
+      ],
+      "type": "object"
+    }
+  },
+  "log_solids": {
+    "description": "Log a solid food meal.\n\nFood names are matched case-insensitively against the child's custom foods and\nHuckleberry's curated food catalog (use search_solid_foods to find names).\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    foods: List of food names eaten, e.g. [\"Banana\", \"Oatmeal\"]\n    amount: Amount eaten for each food, e.g. \"small\" or \"medium\" (default \"medium\")\n    reaction: Optional reaction - \"LOVED\", \"MEH\", \"HATED\", or \"ALLERGIC\"\n    notes: Optional notes about the meal\n    timestamp: When the meal happened in ISO format. Defaults to now.\n    create_missing_foods: If True, foods not found in either catalog are created as\n                          custom foods for this child. If False (default), unknown\n                          foods cause an error.\n\nReturns:\n    Dict with keys:\n    - success (bool): True if the meal was logged\n    - message (str): Human-readable confirmation\n    - foods (list[dict]): Each with name and source (\"custom\" or \"curated\")\n    - created_foods (list[str]): Names of custom foods that were created\n    - timestamp (str): Logged time in local ISO format\n\nRaises:\n    ValueError: If foods is empty, reaction is invalid, or a food is unknown\n                (and create_missing_foods is False)\n    Exception: When API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "amount": {
+          "default": "medium",
+          "type": "string"
+        },
+        "child_uid": {
+          "type": "string"
+        },
+        "create_missing_foods": {
+          "default": false,
+          "type": "boolean"
+        },
+        "foods": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reaction": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "timestamp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid",
+        "foods"
+      ],
+      "type": "object"
+    }
+  },
+  "log_temperature": {
+    "description": "Log a body-temperature measurement.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    temperature: Temperature value\n    units: \"F\" (Fahrenheit, default) or \"C\" (Celsius)\n    notes: Optional notes\n    timestamp: When it was measured in ISO format. Defaults to now.\n\nReturns:\n    Dict with keys:\n    - success (bool): True if logged\n    - message (str): Human-readable confirmation\n    - temperature (float): Logged value\n    - units (str): \"F\" or \"C\"\n    - timestamp (str): Logged time in local ISO format\n\nRaises:\n    ValueError: If units is invalid or temperature is not positive\n    Exception: When API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "temperature": {
+          "type": "number"
+        },
+        "timestamp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "units": {
+          "default": "F",
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid",
+        "temperature"
+      ],
+      "type": "object"
+    }
+  },
+  "pause_activity": {
+    "description": "Pause the running activity timer.\n\nNote: as in the Huckleberry app, the saved activity spans from its start to when it\nis completed; time spent paused is not subtracted.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    activity: Optional activity name; defaults to whichever activity is active\n\nReturns:\n    Dict with keys: success (bool), message (str), activity (str), timestamp (str)\n\nRaises:\n    Exception: If no running activity timer exists, or API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "activity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "child_uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "pause_feeding": {
+    "description": "Pause an active feeding tracking session.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n\nReturns:\n    Dict with keys:\n    - success (bool): True if session paused\n    - message (str): Human-readable confirmation\n    - timestamp (str): Pause time in local ISO format\n\nRaises:\n    ValueError: If child_uid is invalid\n    Exception: If no active (running) feeding session exists, or API fails\n\nPrecondition:\n    A feeding session must be active and running (started via start_breastfeeding, not paused).",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "pause_pump": {
+    "description": "Pause the running pumping timer.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n\nReturns:\n    Dict with keys: success (bool), message (str), timestamp (str)\n\nRaises:\n    Exception: If no running pump session exists, or API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "pause_sleep": {
+    "description": "Pause an active sleep tracking session.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n\nReturns:\n    Dict with keys:\n    - success (bool): True if session paused\n    - message (str): Human-readable confirmation\n    - timestamp (str): Pause time in local ISO format\n\nRaises:\n    ValueError: If child_uid is invalid\n    Exception: If no active (running) sleep session exists, or API fails\n\nPrecondition:\n    A sleep session must be active and running (started via start_sleep, not paused).",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "repair_growth_units": {
+    "description": "Convert growth entries saved by older versions of this server to the format the\ncurrent huckleberry-api library accepts.\n\nOlder versions saved imperial measurements with unit codes \"lbs\" and \"in\". The app reads\nthose fine, but the library only accepts the app's own codes, \"lbs.oz\" (decimal pounds)\nand \"ft.in\" (decimal feet). Until converted, logging growth, temperature or medicine fails\nfor the child, and those entries are missing from growth/health history. Measurements stay\nthe same: weights and head sizes are unchanged; heights in inches are stored as feet.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    dry_run: If True (default), only report what would change. Set False to convert.\n\nReturns:\n    Dict with keys:\n    - dry_run (bool): Whether this was a dry run\n    - entries_found (int): Number of growth entries in the older unit format\n    - entries_fixed (int): Number of entries converted (0 on a dry run)\n    - message (str): Human-readable summary\n\nRaises:\n    ValueError: If child_uid is invalid\n    Exception: When API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "dry_run": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "resume_activity": {
+    "description": "Resume a paused activity timer.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    activity: Optional activity name; defaults to whichever activity is active\n\nReturns:\n    Dict with keys: success (bool), message (str), activity (str), timestamp (str)\n\nRaises:\n    Exception: If no paused activity timer exists, or API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "activity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "child_uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "resume_feeding": {
+    "description": "Resume a paused feeding tracking session.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    side: Optional side to resume on (\"left\" or \"right\"). Defaults to the last side used.\n\nReturns:\n    Dict with keys:\n    - success (bool): True if session resumed\n    - message (str): Human-readable confirmation\n    - timestamp (str): Resume time in local ISO format\n\nRaises:\n    ValueError: If child_uid or side is invalid\n    Exception: If no paused feeding session exists, or API fails\n\nPrecondition:\n    A feeding session must be paused (via pause_feeding).",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "side": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "resume_pump": {
+    "description": "Resume a paused pumping timer.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n\nReturns:\n    Dict with keys: success (bool), message (str), timestamp (str)\n\nRaises:\n    Exception: If no paused pump session exists, or API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "resume_sleep": {
+    "description": "Resume a paused sleep tracking session.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n\nReturns:\n    Dict with keys:\n    - success (bool): True if session resumed\n    - message (str): Human-readable confirmation\n    - timestamp (str): Resume time in local ISO format\n\nRaises:\n    ValueError: If child_uid is invalid\n    Exception: If no paused sleep session exists, or API fails\n\nPrecondition:\n    A sleep session must be paused (via pause_sleep).",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "search_solid_foods": {
+    "description": "Search the solid foods catalog (Huckleberry's curated foods plus the child's custom foods).\n\nUse this to find the exact food names to pass to log_solids.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    query: Case-insensitive text to match against food names and aliases\n    limit: Maximum number of results (default 20)\n\nReturns:\n    List of dicts, each containing:\n    - name (str): Food name to use with log_solids\n    - source (str): \"custom\" or \"curated\"\n    - is_common_allergen (bool | None): Curated foods only\n    - recommended_age_to_start (float | None): Curated foods only\n\nRaises:\n    ValueError: If child_uid is invalid or query is empty\n    Exception: When API fails",
+    "output_schema": {
+      "properties": {
+        "result": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "x-fastmcp-wrap-result": true
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "limit": {
+          "default": 20,
+          "type": "integer"
+        },
+        "query": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid",
+        "query"
+      ],
+      "type": "object"
+    }
+  },
+  "start_activity": {
+    "description": "Start an activity timer.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    activity: Activity to time (see log_activity for the list)\n    start_time: Optional start in ISO format (defaults to now). If this activity is\n                already being timed, start_time corrects its start instead.\n\nReturns:\n    Dict with keys: success (bool), message (str), activity (str), timestamp (str)\n\nRaises:\n    ValueError: If activity or start_time is invalid\n    Exception: If another activity is active (use switch_activity), this activity is\n               already active and no start_time was given, or API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "activity": {
+          "type": "string"
+        },
+        "child_uid": {
+          "type": "string"
+        },
+        "start_time": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid",
+        "activity"
+      ],
+      "type": "object"
+    }
+  },
+  "start_breastfeeding": {
+    "description": "Begin a breastfeeding tracking session.\n\nStarts the feeding timer on the specified breast. Only one feeding session\ncan be active per child at a time. If a session is already active and\nstart_time is given, the active session's start time is corrected instead.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    side: Which side to start on (\"left\" or \"right\")\n    start_time: Optional session start in ISO format. Defaults to now.\n\nReturns:\n    Dict with keys:\n    - success (bool): True if session started\n    - message (str): Human-readable confirmation\n    - side (str): Which side feeding started on (\"left\" or \"right\")\n    - timestamp (str): Session start time in local ISO format\n\nRaises:\n    ValueError: If side is not \"left\" or \"right\", or child_uid is invalid\n    Exception: If a feeding session is already active (and no start_time given), or API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "side": {
+          "type": "string"
+        },
+        "start_time": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid",
+        "side"
+      ],
+      "type": "object"
+    }
+  },
+  "start_pump": {
+    "description": "Start the pumping timer.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    start_time: Optional start in ISO format (defaults to now). If a pump timer is\n                already active, giving start_time corrects its start instead.\n\nReturns:\n    Dict with keys: success (bool), message (str), timestamp (str, local ISO start time)\n\nRaises:\n    ValueError: If child_uid or start_time is invalid\n    Exception: If a pump session is already active (and no start_time given), or API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "start_time": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "start_sleep": {
+    "description": "Begin a sleep tracking session.\n\nStarts the sleep timer for the specified child. Only one sleep session\ncan be active per child at a time. If a session is already active and\nstart_time is given, the active session's start time is corrected instead.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    start_time: Optional time the child fell asleep in ISO format. Defaults to now.\n\nReturns:\n    Dict with keys:\n    - success (bool): True if session started (or its start was adjusted)\n    - message (str): Human-readable confirmation\n    - timestamp (str): Session start time in local ISO format\n\nRaises:\n    ValueError: If child_uid or start_time is invalid\n    Exception: If a sleep session is already active (and no start_time given), or API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        },
+        "start_time": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  },
+  "switch_activity": {
+    "description": "Change which activity the running/paused activity timer is tracking.\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n    activity: The activity to switch to\n\nReturns:\n    Dict with keys: success (bool), message (str), activity (str), previous_activity (str), timestamp (str)\n\nRaises:\n    ValueError: If activity is invalid\n    Exception: If no activity timer is active, it is already tracking that activity, or API fails",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "activity": {
+          "type": "string"
+        },
+        "child_uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid",
+        "activity"
+      ],
+      "type": "object"
+    }
+  },
+  "switch_feeding_side": {
+    "description": "Switch between left and right breast during breastfeeding.\n\nToggles from left to right or right to left. A running timer continues on the\nnew side; a paused timer stays paused (resume_feeding resumes on the new side).\n\nArgs:\n    child_uid: The child's unique identifier (from list_children)\n\nReturns:\n    Dict with keys:\n    - success (bool): True if side switched\n    - message (str): Human-readable confirmation\n    - side (str | None): The new active side, if known\n    - timestamp (str): Switch time in local ISO format\n\nRaises:\n    ValueError: If child_uid is invalid\n    Exception: If no active feeding session exists (running or paused), or API fails\n\nPrecondition:\n    A feeding session must be active (running or paused).",
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "parameters": {
+      "properties": {
+        "child_uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "child_uid"
+      ],
+      "type": "object"
+    }
+  }
+}
